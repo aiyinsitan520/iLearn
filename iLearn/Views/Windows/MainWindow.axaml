@@ -9,6 +9,7 @@
     Height="760"
     MinWidth="980"
     MinHeight="640"
+    Icon="avares://iLearn/Assets/iLearn.png"
     Title="iLearn">
   <Grid ColumnDefinitions="232,*" Background="{StaticResource AppBackgroundBrush}">
     <Border Grid.Column="0" Background="{StaticResource SidebarBrush}" Padding="18">

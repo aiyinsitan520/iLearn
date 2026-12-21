@@ -12,6 +12,7 @@
     MaxWidth="420"
     MaxHeight="600"
     CanResize="False"
+    Icon="avares://iLearn/Assets/iLearn.png"
     Title="iLearn">
   <Grid Background="{StaticResource AppBackgroundBrush}">
     <Border Background="#0F766E"

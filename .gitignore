@@ -368,4 +368,5 @@ FodyWeavers.xsd
 /CLAUDE.md
 /iLearn.Tests/bin
 /iLearn.Tests/obj
+/iLearn/LocalIcon/
 /.vscode

@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>iLearn-icon.ico</ApplicationIcon>
+    <ApplicationIcon Condition="Exists('LocalIcon/iLearn.ico') and Exists('LocalIcon/iLearn.png')">LocalIcon/iLearn.ico</ApplicationIcon>
     <AssemblyVersion>1.4.0.0</AssemblyVersion>
     <FileVersion>1.4.0.0</FileVersion>
     <Version>1.4.0</Version>
@@ -33,7 +34,12 @@
   <ItemGroup>
     <InternalsVisibleTo Include="iLearn.Tests" />
     <AvaloniaResource Include="Assets/**" />
-    <Content Include="iLearn-icon.ico" />
+    <Content Include="$(ApplicationIcon)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ApplicationIcon)' == 'LocalIcon/iLearn.ico'">
+    <AvaloniaResource Remove="Assets/iLearn.png" />
+    <AvaloniaResource Include="LocalIcon/iLearn.png" Link="Assets/iLearn.png" />
   </ItemGroup>
 
   <ItemGroup>
