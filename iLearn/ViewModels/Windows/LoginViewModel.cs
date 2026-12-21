@@ -310,15 +310,22 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             {
                 await OnLoginSuccessAsync();
             }
-            else
+            else if (result == LoginStepResult.WrongPassword)
             {
                 ShowMessage("验证码错误", "请重新输入微信验证码", AppNotificationKind.Warning);
                 WechatCode = string.Empty;
                 await LoadCaptchaAsync("验证失败，请重新输入图形和微信验证码");
             }
+            else
+            {
+                ResetVerification();
+                StatusText = "未能完成登录，请重新登录。";
+            }
         }
         catch (Exception ex)
         {
+            // The one-time form may already have been accepted before a later request failed.
+            ResetVerification();
             ShowLoginError(ex);
         }
         finally
@@ -337,9 +344,12 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(IsVerificationIdle))]
     private void BackToPassword()
     {
-        if (!IsVerificationIdle)
-            return;
+        if (IsVerificationIdle)
+            ResetVerification();
+    }
 
+    private void ResetVerification()
+    {
         CurrentStep = LoginStep.Password;
         ImageCaptchaCode = string.Empty;
         WechatCode = string.Empty;

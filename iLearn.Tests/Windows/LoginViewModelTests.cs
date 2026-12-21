@@ -51,6 +51,34 @@ public sealed class LoginViewModelTests
     }
 
     [Fact]
+    public async Task FailedHandoff_ClearsOneTimeCodesAndKeepsStageVisibleWithoutResubmitting()
+    {
+        const string error = "教务系统跳转被拒绝（403），请稍后重新登录。";
+        var api = new FakeILearnApiService
+        {
+            Step1Result = LoginStepResult.NeedWechatCode,
+            Step2Error = new HttpRequestException(error, null, System.Net.HttpStatusCode.Forbidden)
+        };
+        using var vm = CreateViewModel(api);
+        vm.UserName = "student";
+        vm.UserPassword = "example";
+        await vm.SubmitCommand.ExecuteAsync(null);
+        vm.ImageCaptchaCode = "image";
+        vm.WechatCode = "wechat";
+        await vm.SubmitCommand.ExecuteAsync(null);
+
+        Assert.Equal(error, vm.StatusText);
+        Assert.True(vm.IsPasswordStep);
+        Assert.Empty(vm.ImageCaptchaCode);
+        Assert.Empty(vm.WechatCode);
+        Assert.False(vm.VerifyWechatCommand.CanExecute(null));
+        Assert.True(vm.SubmitCommand.CanExecute(null));
+        Assert.Equal(1, api.Step1Calls);
+        Assert.Equal(1, api.Step2Calls);
+        Assert.Equal(0, api.SendCalls);
+    }
+
+    [Fact]
     public async Task SubmitButtonText_Changes_WhenWechatVerificationIsRequired()
     {
         var api = new FakeILearnApiService { Step1Result = LoginStepResult.NeedWechatCode };
@@ -215,6 +243,7 @@ public sealed class LoginViewModelTests
         public bool RestoreSessionResult { get; set; }
         public LoginStepResult Step1Result { get; set; } = LoginStepResult.Success;
         public LoginStepResult Step2Result { get; set; } = LoginStepResult.Success;
+        public Exception? Step2Error { get; init; }
 
         public override Task<bool> TryRestoreSessionAsync(
             string? serializedCookies,
@@ -238,6 +267,8 @@ public sealed class LoginViewModelTests
         public override Task<LoginStepResult> LoginStep2Async(string imageCaptcha, string wechatCode)
         {
             Step2Calls++;
+            if (Step2Error is not null)
+                throw Step2Error;
             return Task.FromResult(Step2Result);
         }
 

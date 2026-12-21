@@ -88,7 +88,7 @@ namespace iLearn.Services
 
             var casLoginUrl = $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}";
             using var casPageResp = await _httpClient.GetWithRetryAsync(casLoginUrl);
-            casPageResp.EnsureSuccessStatusCode();
+            EnsureLoginResponse(casPageResp, "统一认证首页");
 
             var casDoc = new HtmlDocument();
             casDoc.LoadHtml(await casPageResp.Content.ReadAsStringAsync());
@@ -114,6 +114,7 @@ namespace iLearn.Services
             using var loginResp = await _httpClient.PostAsync(
                 $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}", form);
 
+            EnsureLoginResponse(loginResp, "统一认证登录");
             var responseHtml = await loginResp.Content.ReadAsStringAsync();
 
             var loginResult = LoginResponseClassifier.Classify(responseHtml);
@@ -165,7 +166,7 @@ namespace iLearn.Services
                 if (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0)
                     return false;
 
-                Logined = await ValidateRestoredSessionAsync(cancellationToken);
+                Logined = await ValidateSessionAsync(cancellationToken);
                 return Logined;
             }
             finally
@@ -271,10 +272,13 @@ namespace iLearn.Services
                 $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}", form);
             if (loginResp.StatusCode != HttpStatusCode.Found)
             {
+                EnsureLoginResponse(loginResp, "微信验证码提交");
                 var html = await loginResp.Content.ReadAsStringAsync();
                 return html.Contains("验证码错误") ? LoginStepResult.WrongPassword : LoginStepResult.Failed;
             }
 
+            // The CAS form has already been consumed, even if a later service is unavailable.
+            ClearPendingState();
             var redirectUrl = loginResp.Headers.Location?.ToString();
             if (string.IsNullOrEmpty(redirectUrl))
                 return LoginStepResult.Failed;
@@ -282,7 +286,6 @@ namespace iLearn.Services
             if (!await FollowJwcAndCompleteLoginAsync(redirectUrl))
                 return LoginStepResult.Failed;
 
-            ClearPendingState();
             return LoginStepResult.Success;
         }
 
@@ -297,7 +300,7 @@ namespace iLearn.Services
         private async Task<bool> FollowJwcAndCompleteLoginAsync(string redirectUrl)
         {
             using var jwcResp = await _httpClient.GetWithRetryAsync(redirectUrl);
-            jwcResp.EnsureSuccessStatusCode();
+            EnsureLoginResponse(jwcResp, "教务系统跳转");
 
             return await CompleteLoginFromJwcRelayPageAsync(await jwcResp.Content.ReadAsStringAsync());
         }
@@ -322,7 +325,7 @@ namespace iLearn.Services
             var getNonceUrl = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&get-lt=true&callback=jsonpcallback&n={ts0 + 1}&_={ts0}";
 
             using var nonceResp = await _httpClient.GetWithRetryAsync(getNonceUrl);
-            nonceResp.EnsureSuccessStatusCode();
+            EnsureLoginResponse(nonceResp, "iLearn 登录准备");
 
             var nonceText = await nonceResp.Content.ReadAsStringAsync();
             using var nonceDoc = ParseJsonpDocument(nonceText);
@@ -351,7 +354,7 @@ namespace iLearn.Services
                 $"type=pwd&callback=logincallback&n={ts + 1}&_={ts}";
 
             using var loginResp = await _httpClient.GetWithRetryAsync(loginUrl);
-            loginResp.EnsureSuccessStatusCode();
+            EnsureLoginResponse(loginResp, "iLearn 登录票据申请");
 
             var loginText = await loginResp.Content.ReadAsStringAsync();
             using var loginDoc = ParseJsonpDocument(loginText);
@@ -370,16 +373,65 @@ namespace iLearn.Services
                 return false;
 
             var ssoUrl = $"{ILEARN_IPLAT}/ssoservice?ssoservice={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&ticket={Uri.EscapeDataString(ticket)}";
-            using var sso = await _httpClient.GetWithRetryAsync(ssoUrl);
-            sso.EnsureSuccessStatusCode();
-            using var courseCenter = await _httpClient.GetWithRetryAsync($"{ILEARNTEC}/coursecenter/main/index");
-            courseCenter.EnsureSuccessStatusCode();
-            using var studyCenter = await _httpClient.GetWithRetryAsync(
-                $"{ILEARN_CAS}/login?service={Uri.EscapeDataString($"{ILEARNTEC}/studycenter/platform/main/index")}");
-            studyCenter.EnsureSuccessStatusCode();
+            var studyUrl = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString($"{ILEARNTEC}/studycenter/platform/main/index")}";
+            string? deniedPage = null;
+            foreach (var (url, stage) in new[]
+            {
+                (ssoUrl, "iLearn 单点登录"),
+                ($"{ILEARNTEC}/coursecenter/main/index", "课程中心首页"),
+                (studyUrl, "学习中心登录")
+            })
+            {
+                using var response = await _httpClient.GetWithRetryAsync(url);
+                // The handler follows redirects. Only a final iLearn landing page may be
+                // unavailable independently of the API session, never the ticket issuer.
+                if (response.StatusCode == HttpStatusCode.Forbidden
+                    && GetLandingPageName(response.RequestMessage?.RequestUri ?? new Uri(url)) is { } page)
+                {
+                    deniedPage ??= page;
+                    continue;
+                }
+
+                EnsureLoginResponse(response, stage);
+            }
+
+            if (deniedPage is not null
+                && (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0
+                    || !await ValidateSessionAsync(CancellationToken.None)))
+            {
+                throw new HttpRequestException($"{deniedPage}返回 403，未能确认登录。请重新登录。",
+                    null, HttpStatusCode.Forbidden);
+            }
 
             Logined = true;
             return true;
+        }
+
+        private static string? GetLandingPageName(Uri target)
+        {
+            if (target.GetLeftPart(UriPartial.Authority) != ILEARNTEC)
+                return null;
+
+            return target.AbsolutePath switch
+            {
+                "/" => "iLearn 首页",
+                "/coursecenter/main/index" => "课程中心首页",
+                "/studycenter/platform/main/index" => "学习中心首页",
+                "/courselibrary-web/index" => "课程库首页",
+                _ => null
+            };
+        }
+
+        private static void EnsureLoginResponse(HttpResponseMessage response, string stage)
+        {
+            if (response.IsSuccessStatusCode)
+                return;
+
+            // Login URLs and response bodies can contain credentials or one-time tickets.
+            var message = response.StatusCode == HttpStatusCode.Forbidden
+                ? $"{stage}被拒绝（403），请稍后重新登录。"
+                : $"{stage}失败（HTTP {(int)response.StatusCode}），请稍后重试。";
+            throw new HttpRequestException(message, null, response.StatusCode);
         }
 
         private static JsonDocument? ParseJsonpDocument(string response)
@@ -431,7 +483,7 @@ namespace iLearn.Services
 
         private const string UserInfoUrl = $"{ILEARNTEC}/studycenter/platform/public/getUserInfo";
 
-        private async Task<bool> ValidateRestoredSessionAsync(CancellationToken cancellationToken)
+        private async Task<bool> ValidateSessionAsync(CancellationToken cancellationToken)
         {
             using var content = new StringContent(string.Empty);
             using var response = await _noRedirectClient.PostAsync(UserInfoUrl, content, cancellationToken);
@@ -439,7 +491,7 @@ namespace iLearn.Services
                 || (int)response.StatusCode is >= 300 and < 400)
                 return false;
             // A timeout or a server outage is not evidence that the session expired.
-            response.EnsureSuccessStatusCode();
+            EnsureLoginResponse(response, "iLearn 用户信息验证");
 
             try
             {
