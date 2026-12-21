@@ -53,11 +53,8 @@ public partial class DownloadManageViewModel : ObservableObject
         Downloads.Where(download => download.Status == DownloadTaskStatus.Downloading).Sum(download => download.BytesPerSecond));
 
     [RelayCommand]
-    private async Task CancelAllDownload()
-    {
-        _downloadQueue.ClearCompleted();
-        await _downloadQueue.CancelAllAsync();
-    }
+    private Task CancelAllDownload() =>
+        RunCommandAsync("取消下载失败", () => _downloadQueue.CancelAllAsync());
 
     [RelayCommand]
     private void ClearCompleted()
@@ -67,50 +64,59 @@ public partial class DownloadManageViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task RetryFailed()
-    {
-        await _downloadQueue.RetryFailedAsync();
-        _notifications.Show("正在重试", "失败任务已重新加入队列", AppNotificationKind.Info);
-    }
+    private Task RetryFailed() =>
+        RunCommandAsync("重试失败", async () =>
+        {
+            await _downloadQueue.RetryFailedAsync();
+            _notifications.Show("正在重试", "失败任务已重新加入队列", AppNotificationKind.Info);
+        });
 
     [RelayCommand]
-    private async Task PauseDownload(DownloadTaskSnapshot item)
-    {
-        await _downloadQueue.PauseAsync(item.Id);
-        _notifications.Show("下载已暂停", item.FileName, AppNotificationKind.Info);
-    }
+    private Task PauseDownload(DownloadTaskSnapshot item) =>
+        RunCommandAsync("暂停下载失败", async () =>
+        {
+            await _downloadQueue.PauseAsync(item.Id);
+            _notifications.Show("下载已暂停", item.FileName, AppNotificationKind.Info);
+        });
 
     [RelayCommand]
-    private async Task RetryDownload(DownloadTaskSnapshot item)
-    {
-        try
+    private Task RetryDownload(DownloadTaskSnapshot item) =>
+        RunCommandAsync("重试失败", async () =>
         {
             await _downloadQueue.RetryAsync(item.Id);
             _notifications.Show("重试开始", item.FileName, AppNotificationKind.Info);
+        });
+
+    [RelayCommand]
+    private Task CancelDownload(DownloadTaskSnapshot item) =>
+        RunCommandAsync("取消下载失败", async () =>
+        {
+            await _downloadQueue.CancelAsync(item.Id);
+            _notifications.Show("下载已取消", item.FileName, AppNotificationKind.Warning);
+        });
+
+    [RelayCommand]
+    private Task OpenDownloadFile(DownloadTaskSnapshot item) =>
+        RunCommandAsync("打开文件失败", () => _launcher.OpenFileAsync(item.OutputPath));
+
+    [RelayCommand]
+    private Task OpenDownloadsFolder() =>
+        RunCommandAsync("打开下载目录失败", () => _launcher.OpenFolderAsync(_appConfig.DownloadPath));
+
+    private async Task RunCommandAsync(string errorTitle, Func<Task> operation)
+    {
+        try
+        {
+            await operation();
+        }
+        catch (FileNotFoundException)
+        {
+            _notifications.Show(errorTitle, "文件已被移动或删除，请检查下载目录。", AppNotificationKind.Warning);
         }
         catch (Exception ex)
         {
-            _notifications.Show("重试失败", ex.Message, AppNotificationKind.Error);
+            _notifications.Show(errorTitle, ex.Message, AppNotificationKind.Error);
         }
-    }
-
-    [RelayCommand]
-    private async Task CancelDownload(DownloadTaskSnapshot item)
-    {
-        await _downloadQueue.CancelAsync(item.Id);
-        _notifications.Show("下载已取消", item.FileName, AppNotificationKind.Warning);
-    }
-
-    [RelayCommand]
-    private async Task OpenDownloadFile(DownloadTaskSnapshot item)
-    {
-        await _launcher.OpenFileAsync(item.OutputPath);
-    }
-
-    [RelayCommand]
-    private async Task OpenDownloadsFolder()
-    {
-        await _launcher.OpenFolderAsync(_appConfig.DownloadPath);
     }
 
     private void RaiseSummaryChanged()

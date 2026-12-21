@@ -24,10 +24,14 @@
           <TextBlock Text="限速 MB/s，0 表示不限速" Classes="muted" />
           <NumericUpDown Minimum="0" Value="{Binding SpeedLimitMBps}" />
           <TextBlock Text="下载目录" Classes="muted" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-            <TextBox Text="{Binding DownloadPath}" />
-            <Button Grid.Column="1" Content="打开" Classes="primary" Command="{Binding OpenDownloadPathCommand}" />
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" IsEnabled="{Binding !DownloadDirectory.IsBusy}">
+            <TextBox Text="{Binding DownloadDirectory.PathInput, Mode=TwoWay}" Watermark="输入完整路径后点击应用" />
+            <Button Grid.Column="1" Content="应用" Classes="quiet" Command="{Binding DownloadDirectory.ApplyCommand}" />
+            <Button Grid.Column="2" Content="选择文件夹" Classes="primary"
+                    Command="{Binding DownloadDirectory.ChooseCommand}" CommandParameter="{Binding $self}" />
+            <Button Grid.Column="3" Content="打开" Classes="quiet" Command="{Binding OpenDownloadPathCommand}" />
           </Grid>
+          <TextBlock Text="手动输入后点击“应用”。更改目录仅影响新任务，已有文件不会移动。" Classes="muted" TextWrapping="Wrap" />
           <Button Content="恢复下载默认设置" Classes="quiet" Command="{Binding ResetDownloadSettingsCommand}" />
         </StackPanel>
       </Border>

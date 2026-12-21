@@ -1,5 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Threading.Channels;
+using Avalonia;
+using Avalonia.Threading;
 using iLearn.Models;
 
 namespace iLearn.Downloads;
@@ -17,7 +20,9 @@ public sealed class DownloadQueueService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _concurrencyGate = new();
     private readonly object _tasksGate = new();
-    private readonly SynchronizationContext? _collectionContext;
+    // The observable collection may trail the workers while the UI thread is busy.
+    private readonly Dictionary<string, DownloadTaskSnapshot> _snapshots = new();
+    private readonly Action<Action> _dispatch;
     private TaskCompletionSource _capacityChanged = CreateCapacityChangedSignal();
     private int _runningDownloads;
     private int _processorStarted;
@@ -27,11 +32,11 @@ public sealed class DownloadQueueService
     {
     }
 
-    public DownloadQueueService(IDownloadEngine engine, AppConfig appConfig)
+    public DownloadQueueService(IDownloadEngine engine, AppConfig appConfig, Action<Action>? dispatch = null)
     {
         _engine = engine;
         _appConfig = appConfig;
-        _collectionContext = SynchronizationContext.Current;
+        _dispatch = dispatch ?? Dispatch;
         Tasks = new ReadOnlyObservableCollection<DownloadTaskSnapshot>(_tasks);
     }
 
@@ -49,7 +54,7 @@ public sealed class DownloadQueueService
         {
             lock (_tasksGate)
             {
-                return _tasks
+                return _snapshots.Values
                     .Where(item => item.Status == DownloadTaskStatus.Downloading)
                     .Sum(item => item.BytesPerSecond);
             }
@@ -82,36 +87,58 @@ public sealed class DownloadQueueService
             _gate.Release();
         }
 
-        await _channel.Writer.WriteAsync(new QueuedDownload(request, downloadCancellation, runId), cancellationToken);
-        EnsureProcessorStarted();
+        try
+        {
+            await _channel.Writer.WriteAsync(new QueuedDownload(request, downloadCancellation, runId), cancellationToken);
+            EnsureProcessorStarted();
+        }
+        catch
+        {
+            await RollbackRegistrationAsync(request.Id, runId, downloadCancellation);
+            throw;
+        }
     }
 
     public async Task CancelAsync(string id, CancellationToken cancellationToken = default)
     {
-        CancellationTokenSource? cancellation = null;
-
+        Task cancellation;
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (!_activeRuns.ContainsKey(id))
-                return;
-
-            _cancellations.TryGetValue(id, out cancellation);
-            _requests.Remove(id);
-            _removedActiveRuns.Add(id);
-            Remove(id);
-            cancellation?.Cancel();
+            cancellation = CancelCore(id);
         }
         finally
         {
             _gate.Release();
         }
+        await cancellation;
+    }
+
+    private Task CancelCore(string id)
+    {
+        if (!_cancellations.TryGetValue(id, out var cancellation) || !_removedActiveRuns.Add(id))
+            return Task.CompletedTask;
+
+        _requests.Remove(id);
+        Remove(id);
+        // Mark the token immediately, but do not run engine callbacks under _gate.
+        return cancellation.CancelAsync();
     }
 
     public async Task CancelAllAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var id in _activeRuns.Keys)
-            await CancelAsync(id, cancellationToken);
+        Task[] cancellations;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellations = _activeRuns.Keys.Select(CancelCore).ToArray();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        await Task.WhenAll(cancellations);
     }
 
     public void UpdateMaxConcurrentDownloads(int value)
@@ -130,13 +157,15 @@ public sealed class DownloadQueueService
 
     public void ClearCompleted()
     {
-        if (_collectionContext is not null && SynchronizationContext.Current != _collectionContext)
+        lock (_tasksGate)
         {
-            _collectionContext.Post(_ => ClearCompletedCore(), null);
-            return;
+            var completed = _snapshots.Values
+                .Where(item => item.Status == DownloadTaskStatus.Completed)
+                .Select(item => item.Id)
+                .ToList();
+            foreach (var id in completed)
+                Remove(id);
         }
-
-        ClearCompletedCore();
     }
 
     public async Task RetryFailedAsync(CancellationToken cancellationToken = default)
@@ -144,7 +173,7 @@ public sealed class DownloadQueueService
         List<string> failedIds;
         lock (_tasksGate)
         {
-            failedIds = _tasks
+            failedIds = _snapshots.Values
                 .Where(item => item.Status == DownloadTaskStatus.Failed)
                 .Select(item => item.Id)
                 .ToList();
@@ -185,14 +214,22 @@ public sealed class DownloadQueueService
             _gate.Release();
         }
 
-        await _channel.Writer.WriteAsync(new QueuedDownload(request, downloadCancellation, runId), cancellationToken);
-        EnsureProcessorStarted();
+        try
+        {
+            await _channel.Writer.WriteAsync(new QueuedDownload(request, downloadCancellation, runId), cancellationToken);
+            EnsureProcessorStarted();
+        }
+        catch
+        {
+            await RollbackRegistrationAsync(id, runId, downloadCancellation);
+            throw;
+        }
     }
 
     private void EnsureProcessorStarted()
     {
         if (Interlocked.Exchange(ref _processorStarted, 1) == 0)
-            _ = Task.Run(ProcessQueueAsync);
+            _ = ObserveAsync(Task.Run(ProcessQueueAsync));
     }
 
     private async Task ProcessQueueAsync()
@@ -200,7 +237,19 @@ public sealed class DownloadQueueService
         await foreach (var queuedDownload in _channel.Reader.ReadAllAsync())
         {
             await WaitForDownloadSlotAsync();
-            _ = Task.Run(() => ProcessRequestAsync(queuedDownload));
+            _ = ObserveAsync(Task.Run(() => ProcessRequestAsync(queuedDownload)));
+        }
+    }
+
+    private static async Task ObserveAsync(Task work)
+    {
+        try
+        {
+            await work.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Download worker stopped unexpectedly ({0}).", ex.GetType().Name);
         }
     }
 
@@ -223,7 +272,7 @@ public sealed class DownloadQueueService
                 cancellation.Token);
             finalSnapshot = DownloadTaskSnapshot.FromRequest(request, DownloadTaskStatus.Completed);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             finalSnapshot = DownloadTaskSnapshot.FromRequest(request, DownloadTaskStatus.Cancelled);
         }
@@ -236,8 +285,48 @@ public sealed class DownloadQueueService
         }
         finally
         {
-            await CompleteActiveRunAsync(request.Id, runId, cancellation, finalSnapshot);
-            ReleaseDownloadSlot();
+            try
+            {
+                await CompleteActiveRunAsync(request.Id, runId, cancellation, finalSnapshot);
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceError("Download completion failed ({0}).", ex.GetType().Name);
+                await RollbackRegistrationAsync(request.Id, runId, cancellation);
+            }
+            finally
+            {
+                ReleaseDownloadSlot();
+            }
+        }
+    }
+
+    private async Task RollbackRegistrationAsync(
+        string id,
+        Guid runId,
+        CancellationTokenSource cancellation)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (_activeRuns.TryGetValue(id, out var currentRun) && currentRun == runId)
+            {
+                _activeRuns.Remove(id);
+                _requests.Remove(id);
+                _removedActiveRuns.Remove(id);
+                Remove(id);
+            }
+
+            if (_cancellations.TryGetValue(id, out var current)
+                && ReferenceEquals(current, cancellation))
+            {
+                _cancellations.Remove(id);
+                current.Dispose();
+            }
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
@@ -305,6 +394,8 @@ public sealed class DownloadQueueService
             {
                 if (!_removedActiveRuns.Remove(id))
                     Upsert(finalSnapshot);
+                if (finalSnapshot.Status == DownloadTaskStatus.Completed)
+                    _requests.Remove(id);
                 _activeRuns.Remove(id);
             }
 
@@ -326,7 +417,9 @@ public sealed class DownloadQueueService
         _gate.Wait();
         try
         {
-            if (!_activeRuns.TryGetValue(id, out var currentRun) || currentRun != runId)
+            if (!_activeRuns.TryGetValue(id, out var currentRun)
+                || currentRun != runId
+                || _removedActiveRuns.Contains(id))
                 return;
 
             Upsert(snapshot);
@@ -339,40 +432,43 @@ public sealed class DownloadQueueService
 
     private void Upsert(DownloadTaskSnapshot snapshot)
     {
-        if (_collectionContext is not null && SynchronizationContext.Current != _collectionContext)
-        {
-            _collectionContext.Post(_ => UpsertCore(snapshot), null);
-            return;
-        }
-
-        UpsertCore(snapshot);
+        lock (_tasksGate)
+            _snapshots[snapshot.Id] = snapshot;
+        _dispatch(() => RefreshTask(snapshot.Id));
     }
 
     private void Remove(string id)
     {
-        if (_collectionContext is not null && SynchronizationContext.Current != _collectionContext)
-        {
-            _collectionContext.Post(_ => RemoveCore(id), null);
-            return;
-        }
-
-        RemoveCore(id);
+        lock (_tasksGate)
+            _snapshots.Remove(id);
+        _dispatch(() => RefreshTask(id));
     }
 
-    private void UpsertCore(DownloadTaskSnapshot snapshot)
+    private static void Dispatch(Action action)
+    {
+        if (Application.Current is not null && !Dispatcher.UIThread.CheckAccess())
+            Dispatcher.UIThread.Post(action);
+        else
+            action();
+    }
+
+    private void RefreshTask(string id)
     {
         lock (_tasksGate)
         {
-            for (var index = 0; index < _tasks.Count; index++)
-            {
-                if (_tasks[index].Id == snapshot.Id)
-                {
-                    _tasks[index] = snapshot;
-                    return;
-                }
-            }
+            // Resolve by ID at delivery time. An old callback may arrive after
+            // cancellation, completion, or even the next run of this same ID.
+            var latest = _snapshots.GetValueOrDefault(id);
+            var current = _tasks.FirstOrDefault(task => task.Id == id);
+            if (ReferenceEquals(current, latest))
+                return;
 
-            _tasks.Add(snapshot);
+            if (current is null)
+                _tasks.Add(latest!);
+            else if (latest is null)
+                _tasks.Remove(current);
+            else
+                _tasks[_tasks.IndexOf(current)] = latest;
         }
     }
 
@@ -380,17 +476,7 @@ public sealed class DownloadQueueService
     {
         lock (_tasksGate)
         {
-            return _tasks.FirstOrDefault(task => task.Id == id)?.Status;
-        }
-    }
-
-    private void RemoveCore(string id)
-    {
-        lock (_tasksGate)
-        {
-            var item = _tasks.FirstOrDefault(task => task.Id == id);
-            if (item is not null)
-                _tasks.Remove(item);
+            return _snapshots.GetValueOrDefault(id)?.Status;
         }
     }
 
@@ -398,16 +484,7 @@ public sealed class DownloadQueueService
     {
         lock (_tasksGate)
         {
-            return _tasks.Count(item => item.Status == status);
-        }
-    }
-
-    private void ClearCompletedCore()
-    {
-        lock (_tasksGate)
-        {
-            foreach (var item in _tasks.Where(item => item.Status == DownloadTaskStatus.Completed).ToList())
-                _tasks.Remove(item);
+            return _snapshots.Values.Count(item => item.Status == status);
         }
     }
 

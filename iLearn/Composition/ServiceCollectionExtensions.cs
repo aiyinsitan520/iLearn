@@ -43,7 +43,6 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IUpdateService>(sp => new UpdateService(
             sp.GetRequiredService<IUpdateManifestClient>(),
             typeof(App).Assembly.GetName().Version ?? new Version(1, 0, 0)));
-        services.AddSingleton<List<LiveAndRecordInfo>>();
         services.AddSingleton<ShellViewModel>();
         services.AddSingleton<LoginViewModel>();
         services.AddSingleton<CoursesViewModel>();
@@ -51,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<VideoDownloadListViewModel>();
         services.AddSingleton<DownloadManageViewModel>();
         services.AddSingleton<LocalVideoViewModel>();
+        services.AddSingleton<DownloadDirectoryViewModel>();
         services.AddSingleton<SettingViewModel>();
         services.AddTransient<LoginWindow>();
         services.AddTransient<MainWindow>();

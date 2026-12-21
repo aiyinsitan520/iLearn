@@ -10,7 +10,7 @@ namespace iLearn.Helpers.Extensions
             .Handle<HttpRequestException>()
             .Or<TaskCanceledException>()
             .Or<SocketException>()
-            .OrResult<HttpResponseMessage>(r => !r.IsSuccessStatusCode)
+            .OrResult<HttpResponseMessage>(ShouldRetryResponse)
             .WaitAndRetryAsync(
                 retryCount: 5,
                 sleepDurationProvider: retryAttempt =>
@@ -124,8 +124,14 @@ namespace iLearn.Helpers.Extensions
             return Policy
                 .Handle<HttpRequestException>()
                 .Or<TaskCanceledException>()
-                .OrResult<HttpResponseMessage>(r => !r.IsSuccessStatusCode)
+                .OrResult<HttpResponseMessage>(ShouldRetryResponse)
                 .WaitAndRetryAsync(retryCount, sleepDurationProvider);
+        }
+
+        private static bool ShouldRetryResponse(HttpResponseMessage response)
+        {
+            var statusCode = (int)response.StatusCode;
+            return statusCode == 408 || statusCode == 429 || statusCode >= 500;
         }
 
         private static async Task<HttpRequestMessage> CloneRequestAsync(HttpRequestMessage original)

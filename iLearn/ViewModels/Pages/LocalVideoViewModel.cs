@@ -161,9 +161,16 @@ public sealed partial class LocalVideoViewModel : AppViewModelBase
             return;
         }
 
-        var directory = Path.GetDirectoryName(video.FullPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-            await _launcher.OpenFolderAsync(directory);
+        try
+        {
+            var directory = Path.GetDirectoryName(video.FullPath);
+            if (!string.IsNullOrWhiteSpace(directory))
+                await _launcher.OpenFolderAsync(directory);
+        }
+        catch (Exception ex)
+        {
+            ShowNotification("无法打开文件夹", ex.Message, AppNotificationKind.Error);
+        }
     }
 
     [RelayCommand]

@@ -66,14 +66,59 @@ public sealed class LoginViewModelTests
         Assert.False(viewModel.IsPasswordStep);
     }
 
-    private static LoginViewModel CreateViewModel(FakeILearnApiService api)
+    [Fact]
+    public async Task Startup_RestoresSessionBeforeSubmittingCredentials()
+    {
+        var api = new FakeILearnApiService { RestoreSessionResult = true };
+        var config = new AppConfig
+        {
+            IsRememberMeEnabled = true,
+            IsAutoLoginEnabled = true,
+            UserName = "student"
+        };
+        var secrets = new InMemorySecretStore();
+        await secrets.SaveSecretAsync("login-password", "password", TestContext.Current.CancellationToken);
+        await secrets.SaveSecretAsync("session-cookies", "[]", TestContext.Current.CancellationToken);
+
+        _ = CreateViewModel(api, config, secrets);
+        await WaitUntilAsync(() => api.RestoreSessionCalls == 1);
+
+        Assert.Equal(0, api.Step1Calls);
+        Assert.Equal(1, api.RestoreSessionCalls);
+    }
+
+    [Fact]
+    public async Task Startup_FallsBackToCredentials_WhenSessionIsInvalid()
+    {
+        var api = new FakeILearnApiService { RestoreSessionResult = false };
+        var config = new AppConfig
+        {
+            IsRememberMeEnabled = true,
+            IsAutoLoginEnabled = true,
+            UserName = "student"
+        };
+        var secrets = new InMemorySecretStore();
+        await secrets.SaveSecretAsync("login-password", "password", TestContext.Current.CancellationToken);
+        await secrets.SaveSecretAsync("session-cookies", "[]", TestContext.Current.CancellationToken);
+
+        _ = CreateViewModel(api, config, secrets);
+        await WaitUntilAsync(() => api.Step1Calls == 1);
+
+        Assert.Equal(1, api.RestoreSessionCalls);
+        Assert.Equal(1, api.Step1Calls);
+    }
+
+    private static LoginViewModel CreateViewModel(
+        FakeILearnApiService api,
+        AppConfig? config = null,
+        InMemorySecretStore? secrets = null)
     {
         var services = new ServiceCollection().BuildServiceProvider();
         return new LoginViewModel(
             api,
             new NotificationService(),
-            new InMemorySecretStore(),
-            new AppConfig(),
+            secrets ?? new InMemorySecretStore(),
+            config ?? new AppConfig(),
             services,
             new NoopLauncher());
     }
@@ -82,8 +127,23 @@ public sealed class LoginViewModelTests
     {
         public int Step1Calls { get; private set; }
         public int Step2Calls { get; private set; }
+        public int RestoreSessionCalls { get; private set; }
+        public bool RestoreSessionResult { get; set; }
         public LoginStepResult Step1Result { get; set; } = LoginStepResult.Success;
         public LoginStepResult Step2Result { get; set; } = LoginStepResult.Success;
+
+        public override Task<bool> TryRestoreSessionAsync(
+            string? serializedCookies,
+            CancellationToken cancellationToken = default)
+        {
+            RestoreSessionCalls++;
+            return Task.FromResult(RestoreSessionResult);
+        }
+
+        public override string? ExportSession()
+        {
+            return null;
+        }
 
         public override Task<LoginStepResult> LoginStep1Async(string username, string password)
         {
@@ -141,5 +201,15 @@ public sealed class LoginViewModelTests
         {
             return Task.CompletedTask;
         }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            timeout.Token,
+            TestContext.Current.CancellationToken);
+        while (!condition())
+            await Task.Delay(10, cancellation.Token);
     }
 }

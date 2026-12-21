@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using iLearn.Downloads;
 using iLearn.Models;
@@ -151,6 +152,63 @@ public sealed class DownloadQueueServiceTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RetryAsync("task-1", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task CancelAsync_DelayedUiProgressCannotRecreateRemovedTask()
+    {
+        var callbacks = new ConcurrentQueue<Action>();
+        var queue = new DownloadQueueService(new BlockingDownloadEngine(), new AppConfig(), callbacks.Enqueue);
+        var token = TestContext.Current.CancellationToken;
+        await queue.EnqueueAsync(CreateRequest("late"), token);
+        // Hold all UI deliveries until the engine has reported progress.
+        await WaitUntilAsync(() => callbacks.Count >= 3);
+        Assert.True(callbacks.TryDequeue(out var show));
+        show();
+        Assert.Equal(10, Assert.Single(queue.Tasks).BytesReceived);
+
+        await queue.CancelAsync("late", token);
+        foreach (var deliver in callbacks.Reverse())
+            deliver();
+
+        Assert.Empty(queue.Tasks);
+        Assert.Equal(0, queue.ActiveCount);
+    }
+
+    [Fact]
+    public async Task DelayedUiUpdates_CannotOverwriteNewRunWithSameId()
+    {
+        var callbacks = new ConcurrentQueue<Action>();
+        var queue = new DownloadQueueService(new FakeDownloadEngine(), new AppConfig(), callbacks.Enqueue);
+        var token = TestContext.Current.CancellationToken;
+        var request = CreateRequest("repeat");
+        await queue.EnqueueAsync(request, token);
+        await WaitUntilAsync(() => queue.CompletedCount == 1);
+        queue.ClearCompleted();
+        await queue.EnqueueAsync(request with { FileName = "second.mp4" }, token);
+        await WaitUntilAsync(() => queue.CompletedCount == 1);
+
+        foreach (var deliver in callbacks.Reverse())
+            deliver();
+
+        var current = Assert.Single(queue.Tasks);
+        Assert.Equal("second.mp4", current.FileName);
+        Assert.Equal(DownloadTaskStatus.Completed, current.Status);
+    }
+
+    [Fact]
+    public async Task CancelAllAsync_CancelsAllTasksWithoutConcurrentEnumerationFailure()
+    {
+        var engine = new BlockingDownloadEngine();
+        var service = new DownloadQueueService(engine, new AppConfig { MaxConcurrentDownloads = 4 });
+
+        for (var index = 0; index < 12; index++)
+            await service.EnqueueAsync(CreateRequest($"cancel-all-{index}"), TestContext.Current.CancellationToken);
+
+        await WaitUntilAsync(() => service.ActiveCount > 0);
+        await service.CancelAllAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(service.Tasks);
     }
 
     [Fact]

@@ -44,8 +44,10 @@ public sealed class RemoteImage : Image
     private async Task LoadImageAsync()
     {
         var version = Interlocked.Increment(ref _loadVersion);
+        // Avalonia properties must be read on the UI thread, including the fallback URL.
+        var fallback = FallbackSourceUrl;
         var bitmap = await LoadBitmapAsync(SourceUrl).ConfigureAwait(false)
-            ?? await LoadBitmapAsync(FallbackSourceUrl).ConfigureAwait(false);
+            ?? await LoadBitmapAsync(fallback).ConfigureAwait(false);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {

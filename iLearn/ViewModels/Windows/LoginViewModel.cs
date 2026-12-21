@@ -101,7 +101,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
                 SendWechatCodeCommand.NotifyCanExecuteChanged();
         };
 
-        _ = LoadSavedCredentialsAsync();
+        _ = InitializeAsync();
     }
 
     public bool IsWechatVerifyStep => CurrentStep == LoginStep.WechatVerify;
@@ -322,7 +322,14 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
     {
         _appConfig.IsRememberMeEnabled = IsRememberMeEnabled;
         _appConfig.IsAutoLoginEnabled = IsAutoLoginEnabled;
-        _appConfig.Save();
+        try
+        {
+            _appConfig.Save();
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("Saving login options failed", ex.Message, AppNotificationKind.Error);
+        }
     }
 
     [RelayCommand]
@@ -331,10 +338,45 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         await _launcher.OpenUrlAsync("https://ilearntec.jlu.edu.cn/");
     }
 
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            await LoadSavedCredentialsAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowLoginError(ex);
+        }
+    }
+
     private async Task LoadSavedCredentialsAsync()
     {
         IsRememberMeEnabled = _appConfig.IsRememberMeEnabled;
         IsAutoLoginEnabled = _appConfig.IsAutoLoginEnabled;
+
+        if (IsAutoLoginEnabled)
+        {
+            try
+            {
+                var serializedCookies = await _secretStore.ReadSecretAsync("session-cookies");
+                if (!string.IsNullOrWhiteSpace(serializedCookies)
+                    && await _learnApiService.TryRestoreSessionAsync(serializedCookies))
+                {
+                    StatusText = "已恢复登录会话";
+                    OpenMainWindow();
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(serializedCookies))
+                    await _secretStore.DeleteSecretAsync("session-cookies");
+            }
+            catch (Exception ex)
+            {
+                ShowLoginError(ex);
+                return;
+            }
+        }
 
         if (_appConfig.UserName is null || !_appConfig.IsRememberMeEnabled)
             return;
@@ -361,12 +403,30 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             await _secretStore.DeleteSecretAsync("login-password");
         }
 
+        try
+        {
+            var sessionCookies = _learnApiService.ExportSession();
+            if (string.IsNullOrWhiteSpace(sessionCookies))
+                await _secretStore.DeleteSecretAsync("session-cookies");
+            else
+                await _secretStore.SaveSecretAsync("session-cookies", sessionCookies);
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("会话保存失败", $"本次登录成功，但下次启动可能需要重新验证：{ex.Message}", AppNotificationKind.Warning);
+        }
+
         _appConfig.IsRememberMeEnabled = IsRememberMeEnabled;
         _appConfig.IsAutoLoginEnabled = IsAutoLoginEnabled;
         _appConfig.Save();
 
         ShowMessage("登录成功", "正在打开主界面", AppNotificationKind.Success);
 
+        OpenMainWindow();
+    }
+
+    private void OpenMainWindow()
+    {
         if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var oldWindow = desktop.MainWindow;

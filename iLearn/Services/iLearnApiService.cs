@@ -17,19 +17,18 @@ namespace iLearn.Services
         Failed
     }
 
-    public class ILearnApiService
+    public class ILearnApiService : IDisposable
     {
         private HttpClient _httpClient = null!;
         private HttpClient _noRedirectClient = null!;
         private CookieContainer _cookieContainer = null!;
+        private readonly Func<CookieContainer, bool, HttpMessageHandler> _createHandler;
 
         public bool Logined { get; private set; } = false;
 
         private string? _pendingLt;
         private string? _pendingExecution;
         private string? _pendingEventId;
-        private string? _pendingUsername;
-        private string? _pendingPassword;
 
         private const string CAS_BASE = "https://cas.jlu.edu.cn/tpass";
         private const string CAS_SERVICE = "https://jwcidentity.jlu.edu.cn/iplat-pass-jlu/thirdLogin/jlu/login";
@@ -38,30 +37,36 @@ namespace iLearn.Services
         private const string ILEARNTEC = "https://ilearntec.jlu.edu.cn";
         private const string ILEARNTEC_SERVICE = $"{ILEARNTEC}/";
 
-        private void Init()
+        public ILearnApiService()
+            : this((cookies, redirect) => new HttpClientHandler
+            {
+                CookieContainer = cookies,
+                AllowAutoRedirect = redirect,
+                MaxAutomaticRedirections = 10,
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            })
+        {
+        }
+
+        internal ILearnApiService(Func<CookieContainer, bool, HttpMessageHandler> createHandler)
+        {
+            _createHandler = createHandler;
+        }
+
+        // A new sign-in must never inherit the previous account or its pending verification step.
+        private void StartSession()
         {
             _cookieContainer = new CookieContainer();
+            _httpClient = CreateClient(_createHandler(_cookieContainer, true));
+            _noRedirectClient = CreateClient(_createHandler(_cookieContainer, false));
+        }
 
-            var handler = new HttpClientHandler()
-            {
-                CookieContainer = _cookieContainer,
-                UseCookies = true,
-                AllowAutoRedirect = true,
-                MaxAutomaticRedirections = 10,
-                ServerCertificateCustomValidationCallback = (_, _, _, _) => true,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
-            _httpClient = CreateClient(handler);
-
-            var noRedirectHandler = new HttpClientHandler()
-            {
-                CookieContainer = _cookieContainer,
-                UseCookies = true,
-                AllowAutoRedirect = false,
-                ServerCertificateCustomValidationCallback = (_, _, _, _) => true,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
-            _noRedirectClient = CreateClient(noRedirectHandler);
+        private void EndSession()
+        {
+            Logined = false;
+            ClearPendingState();
+            _httpClient?.Dispose();
+            _noRedirectClient?.Dispose();
         }
 
         private static HttpClient CreateClient(HttpMessageHandler handler)
@@ -78,12 +83,11 @@ namespace iLearn.Services
 
         public virtual async Task<LoginStepResult> LoginStep1Async(string username, string password)
         {
-            if (Logined) return LoginStepResult.Success;
-
-            Init();
+            EndSession();
+            StartSession();
 
             var casLoginUrl = $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}";
-            var casPageResp = await _httpClient.GetWithRetryAsync(casLoginUrl);
+            using var casPageResp = await _httpClient.GetWithRetryAsync(casLoginUrl);
             casPageResp.EnsureSuccessStatusCode();
 
             var casDoc = new HtmlDocument();
@@ -96,7 +100,7 @@ namespace iLearn.Services
                 return LoginStepResult.Failed;
 
             var rsa = DesEncryption.StrEnc(username + password + lt, "1", "2", "3");
-            var form = new FormUrlEncodedContent(new[]
+            using var form = new FormUrlEncodedContent(new[]
             {
                 new KeyValuePair<string, string>("rsa", rsa),
                 new KeyValuePair<string, string>("ul", username.Length.ToString()),
@@ -107,7 +111,7 @@ namespace iLearn.Services
                 new KeyValuePair<string, string>("_eventId", "submit")
             });
 
-            var loginResp = await _httpClient.PostAsync(
+            using var loginResp = await _httpClient.PostAsync(
                 $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}", form);
 
             var responseHtml = await loginResp.Content.ReadAsStringAsync();
@@ -124,8 +128,6 @@ namespace iLearn.Services
             var recheckDoc = new HtmlDocument();
             recheckDoc.LoadHtml(responseHtml);
 
-            _pendingUsername = username;
-            _pendingPassword = password;
             _pendingLt = GetAttributeValueOrNull(recheckDoc.DocumentNode.SelectSingleNode("//input[@name='lt']"), "value") ?? lt;
             _pendingExecution = GetAttributeValueOrNull(recheckDoc.DocumentNode.SelectSingleNode("//input[@name='execution']"), "value") ?? "e1s2";
             _pendingEventId = GetAttributeValueOrNull(recheckDoc.DocumentNode.SelectSingleNode("//input[@name='_eventId']"), "value") ?? "submit";
@@ -133,11 +135,60 @@ namespace iLearn.Services
             return LoginStepResult.NeedWechatCode;
         }
 
+        public virtual async Task<bool> TryRestoreSessionAsync(
+            string? serializedCookies,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EndSession();
+
+            if (string.IsNullOrWhiteSpace(serializedCookies))
+                return false;
+
+            List<PersistedCookie>? cookies;
+            try
+            {
+                cookies = JsonSerializer.Deserialize<List<PersistedCookie>>(serializedCookies);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+
+            if (cookies is null || cookies.Count == 0)
+                return false;
+
+            StartSession();
+            try
+            {
+                RestoreCookies(cookies);
+                if (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0)
+                    return false;
+
+                Logined = await ValidateRestoredSessionAsync(cancellationToken);
+                return Logined;
+            }
+            finally
+            {
+                if (!Logined)
+                    EndSession();
+            }
+        }
+
+        public virtual string? ExportSession()
+        {
+            if (!Logined || !_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Cast<Cookie>().Any(CanPersist))
+                return null;
+
+            var cookies = CaptureCookies();
+            return cookies.Count == 0 ? null : JsonSerializer.Serialize(cookies);
+        }
+
         // ── 获取图形验证码 ──
 
         public virtual async Task<byte[]> GetCasCaptchaBytesAsync()
         {
-            var resp = await _httpClient.GetAsync(
+            using var resp = await _httpClient.GetAsync(
                 $"{CAS_BASE}/code?{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
             resp.EnsureSuccessStatusCode();
             return await resp.Content.ReadAsByteArrayAsync();
@@ -161,12 +212,12 @@ namespace iLearn.Services
                 new Uri($"{CAS_BASE}/"),
                 new Cookie("recheck_djsendtime", (time + 120000).ToString()));
 
-            var req = new HttpRequestMessage(HttpMethod.Get,
+            using var req = new HttpRequestMessage(HttpMethod.Get,
                 $"{CAS_BASE}/recheckcode?code={Uri.EscapeDataString(imageCaptcha)}&t={time}");
             req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
             req.Headers.TryAddWithoutValidation("Referer", $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}");
 
-            var resp = await _httpClient.SendAsync(req);
+            using var resp = await _httpClient.SendAsync(req);
             resp.EnsureSuccessStatusCode();
 
             var resultCookie = _cookieContainer.GetCookies(new Uri($"{CAS_BASE}/recheckcode"))["recheck_mobile_error_info"];
@@ -187,10 +238,10 @@ namespace iLearn.Services
 
         public virtual async Task<LoginStepResult> LoginStep2Async(string imageCaptcha, string wechatCode)
         {
-            if (_pendingLt == null || _pendingUsername == null || _pendingPassword == null)
+            if (_pendingLt == null)
                 return LoginStepResult.Failed;
 
-            var form = new FormUrlEncodedContent(new[]
+            using var form = new FormUrlEncodedContent(new[]
             {
                 new KeyValuePair<string, string>("rsa", ""),
                 new KeyValuePair<string, string>("ul", ""),
@@ -205,7 +256,7 @@ namespace iLearn.Services
                 new KeyValuePair<string, string>("service_id", "")
             });
 
-            var loginResp = await _noRedirectClient.PostAsync(
+            using var loginResp = await _noRedirectClient.PostAsync(
                 $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}", form);
             if (loginResp.StatusCode != HttpStatusCode.Found)
             {
@@ -234,7 +285,7 @@ namespace iLearn.Services
 
         private async Task<bool> FollowJwcAndCompleteLoginAsync(string redirectUrl)
         {
-            var jwcResp = await _httpClient.GetWithRetryAsync(redirectUrl);
+            using var jwcResp = await _httpClient.GetWithRetryAsync(redirectUrl);
             jwcResp.EnsureSuccessStatusCode();
 
             return await CompleteLoginFromJwcRelayPageAsync(await jwcResp.Content.ReadAsStringAsync());
@@ -259,15 +310,22 @@ namespace iLearn.Services
             var ts0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var getNonceUrl = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&get-lt=true&callback=jsonpcallback&n={ts0 + 1}&_={ts0}";
 
-            var nonceResp = await _httpClient.GetWithRetryAsync(getNonceUrl);
+            using var nonceResp = await _httpClient.GetWithRetryAsync(getNonceUrl);
             nonceResp.EnsureSuccessStatusCode();
 
             var nonceText = await nonceResp.Content.ReadAsStringAsync();
-            var jsonText = nonceText.Substring(14, nonceText.Length - 16);
-            using var nonceDoc = JsonDocument.Parse(jsonText);
+            using var nonceDoc = ParseJsonpDocument(nonceText);
+            if (nonceDoc is null
+                || !nonceDoc.RootElement.TryGetProperty("lt", out var nonceLtElement)
+                || !nonceDoc.RootElement.TryGetProperty("execution", out var nonceExecutionElement)
+                || nonceLtElement.ValueKind != JsonValueKind.String
+                || nonceExecutionElement.ValueKind != JsonValueKind.String)
+                return false;
 
-            var lt = nonceDoc.RootElement.GetProperty("lt").GetString() ?? string.Empty;
-            var execution = nonceDoc.RootElement.GetProperty("execution").GetString() ?? string.Empty;
+            var lt = nonceLtElement.GetString() ?? string.Empty;
+            var execution = nonceExecutionElement.GetString() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(lt) || string.IsNullOrWhiteSpace(execution))
+                return false;
 
             var passwordBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(password));
             var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -281,18 +339,19 @@ namespace iLearn.Services
                 $"execution={Uri.EscapeDataString(execution)}&" +
                 $"type=pwd&callback=logincallback&n={ts + 1}&_={ts}";
 
-            var loginResp = await _httpClient.GetWithRetryAsync(loginUrl);
+            using var loginResp = await _httpClient.GetWithRetryAsync(loginUrl);
             loginResp.EnsureSuccessStatusCode();
 
             var loginText = await loginResp.Content.ReadAsStringAsync();
-            var loginJson = loginText.Substring(14, loginText.Length - 18);
-            using var loginDoc = JsonDocument.Parse(loginJson);
-
-            if (loginDoc.RootElement.TryGetProperty("login", out var loginStatus) &&
-                loginStatus.GetString() == "fails")
+            using var loginDoc = ParseJsonpDocument(loginText);
+            if (loginDoc is null)
                 return false;
 
-            if (!loginDoc.RootElement.TryGetProperty("ticket", out var ticketEl))
+            if (loginDoc.RootElement.TryGetProperty("login", out var loginStatus) &&
+                loginStatus.ToString() == "fails")
+                return false;
+
+            if (!loginDoc.RootElement.TryGetProperty("ticket", out var ticketEl) || ticketEl.ValueKind != JsonValueKind.String)
                 return false;
 
             var ticket = ticketEl.GetString();
@@ -300,13 +359,54 @@ namespace iLearn.Services
                 return false;
 
             var ssoUrl = $"{ILEARN_IPLAT}/ssoservice?ssoservice={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&ticket={Uri.EscapeDataString(ticket)}";
-            _ = await _httpClient.GetWithRetryAsync(ssoUrl);
-            _ = await _httpClient.GetWithRetryAsync($"{ILEARNTEC}/coursecenter/main/index");
-            _ = await _httpClient.GetWithRetryAsync(
+            using var sso = await _httpClient.GetWithRetryAsync(ssoUrl);
+            sso.EnsureSuccessStatusCode();
+            using var courseCenter = await _httpClient.GetWithRetryAsync($"{ILEARNTEC}/coursecenter/main/index");
+            courseCenter.EnsureSuccessStatusCode();
+            using var studyCenter = await _httpClient.GetWithRetryAsync(
                 $"{ILEARN_CAS}/login?service={Uri.EscapeDataString($"{ILEARNTEC}/studycenter/platform/main/index")}");
+            studyCenter.EnsureSuccessStatusCode();
 
             Logined = true;
             return true;
+        }
+
+        private static JsonDocument? ParseJsonpDocument(string response)
+        {
+            if (string.IsNullOrWhiteSpace(response))
+                return null;
+
+            var json = response.Trim();
+            var wrapped = !json.StartsWith('{');
+            if (wrapped)
+            {
+                var open = json.IndexOf('(');
+                var close = json.LastIndexOf(')');
+                if (open < 0 || close <= open)
+                    return null;
+                json = json[(open + 1)..close].Trim();
+            }
+
+            try
+            {
+                if (json.StartsWith('"'))
+                    json = JsonSerializer.Deserialize<string>(json) ?? string.Empty;
+                // Read the first callback argument without assuming the length of its suffix.
+                var bytes = Encoding.UTF8.GetBytes(json);
+                var reader = new Utf8JsonReader(bytes);
+                var document = JsonDocument.ParseValue(ref reader);
+                var tail = Encoding.UTF8.GetString(bytes.AsSpan((int)reader.BytesConsumed)).Trim();
+                if (document.RootElement.ValueKind == JsonValueKind.Object
+                    && (tail.Length == 0 || (wrapped && tail.StartsWith(','))))
+                    return document;
+
+                document.Dispose();
+                return null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
 
         // ── helpers ──
@@ -316,8 +416,107 @@ namespace iLearn.Services
             _pendingLt = null;
             _pendingExecution = null;
             _pendingEventId = null;
-            _pendingUsername = null;
-            _pendingPassword = null;
+        }
+
+        private const string UserInfoUrl = $"{ILEARNTEC}/studycenter/platform/public/getUserInfo";
+
+        private async Task<bool> ValidateRestoredSessionAsync(CancellationToken cancellationToken)
+        {
+            using var content = new StringContent(string.Empty);
+            using var response = await _noRedirectClient.PostAsync(UserInfoUrl, content, cancellationToken);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                || (int)response.StatusCode is >= 300 and < 400)
+                return false;
+            // A timeout or a server outage is not evidence that the session expired.
+            response.EnsureSuccessStatusCode();
+
+            try
+            {
+                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || (root.TryGetProperty("code", out var code) && code.ToString() is not ("0" or "0000" or "000000" or "200" or "success"))
+                    || (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                    || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                    return false;
+
+                foreach (var field in data.EnumerateObject())
+                {
+                    if (field.Name.ToLowerInvariant() is not ("studentid" or "studyno" or "memberid" or "username"))
+                        continue;
+
+                    if (field.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                        && !string.IsNullOrWhiteSpace(field.Value.ToString()))
+                        return true;
+                }
+
+                return false;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        // Only retain cookies scoped to iLearn itself. Never persist university-wide SSO.
+        private static bool IsApplicationCookie(string? domain, string? name) =>
+            domain?.TrimStart('.').ToLowerInvariant() is "ilearntec.jlu.edu.cn" or "ilearnres.jlu.edu.cn"
+            && !string.IsNullOrWhiteSpace(name)
+            && !name.StartsWith("recheck_", StringComparison.OrdinalIgnoreCase)
+            && !name.Contains("captcha", StringComparison.OrdinalIgnoreCase);
+
+        private static bool CanPersist(Cookie cookie) =>
+            !cookie.Expired && !cookie.Discard && !string.IsNullOrEmpty(cookie.Value)
+            && IsApplicationCookie(cookie.Domain, cookie.Name);
+
+        private List<PersistedCookie> CaptureCookies()
+        {
+            return _cookieContainer.GetAllCookies().Cast<Cookie>()
+                .Where(CanPersist)
+                .Select(cookie => new PersistedCookie
+                {
+                    Name = cookie.Name,
+                    Value = cookie.Value,
+                    Domain = cookie.Domain,
+                    Path = cookie.Path,
+                    Expires = cookie.Expires,
+                    Secure = cookie.Secure,
+                    HttpOnly = cookie.HttpOnly
+                })
+                .ToList();
+        }
+
+        private void RestoreCookies(IEnumerable<PersistedCookie> cookies)
+        {
+            foreach (var item in cookies)
+            {
+                if (item is null || !IsApplicationCookie(item.Domain, item.Name)
+                    || string.IsNullOrEmpty(item.Path) || !item.Path.StartsWith('/')
+                    || string.IsNullOrEmpty(item.Value))
+                    continue;
+
+                try
+                {
+                    var cookie = new Cookie(item.Name, item.Value, item.Path)
+                    {
+                        Secure = item.Secure,
+                        HttpOnly = item.HttpOnly,
+                        Expires = item.Expires
+                    };
+                    if (cookie.Expired)
+                        continue;
+
+                    // Supplying a Domain for a host-only cookie would widen it to subdomains.
+                    if (item.Domain.StartsWith('.'))
+                        cookie.Domain = item.Domain;
+                    var origin = new UriBuilder(Uri.UriSchemeHttps, item.Domain.TrimStart('.')) { Path = item.Path };
+                    _cookieContainer.Add(origin.Uri, cookie);
+                }
+                catch (CookieException)
+                {
+                    // Ignore one malformed cookie and validate the remaining session.
+                }
+            }
         }
 
         private static string? GetAttributeValueOrNull(HtmlNode? node, string attributeName)
@@ -330,7 +529,7 @@ namespace iLearn.Services
         public virtual async Task<List<TermInfo>> GetTermsAsync()
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            var response = await _httpClient.PostWithRetryAsync(
+            using var response = await _httpClient.PostWithRetryAsync(
                 "https://ilearntec.jlu.edu.cn/studycenter/platform/common/termList",
                 new StringContent(""));
             response.EnsureSuccessStatusCode();
@@ -340,7 +539,7 @@ namespace iLearn.Services
         public virtual async Task<List<ClassInfo>> GetClassesAsync(string year, string term)
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            var response = await _httpClient.GetWithRetryAsync(
+            using var response = await _httpClient.GetWithRetryAsync(
                 $"https://ilearntec.jlu.edu.cn/studycenter/platform/classroom/myClassroom?termYear={year}&term={term}");
             response.EnsureSuccessStatusCode();
             return ClassInfo.Parse(await response.Content.ReadAsStringAsync());
@@ -349,7 +548,7 @@ namespace iLearn.Services
         public virtual async Task<List<LiveAndRecordInfo>> GetLiveAndRecordInfoAsync(string termId, string classId)
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            var response = await _httpClient.GetWithRetryAsync(
+            using var response = await _httpClient.GetWithRetryAsync(
                 $"https://ilearntec.jlu.edu.cn/coursecenter/liveAndRecord/getLiveAndRecordInfoList?" +
                 $"memberId=&termId={termId}&roomType=0&identity=2&liveStatus=0&submitStatus=0" +
                 $"&weekNum=&dayNum=&timeRange=&teachClassId={classId}");
@@ -360,9 +559,10 @@ namespace iLearn.Services
         public virtual async Task<VideoInfo> GetVideoInfoAsync(string resourceId)
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            await _httpClient.GetWithRetryAsync(
+            using var language = await _httpClient.GetWithRetryAsync(
                 $"https://ilearnres.jlu.edu.cn/resource-center/zhwk/selectLanguageExists?resourceId={resourceId}");
-            var response = await _httpClient.GetWithRetryAsync(
+
+            using var response = await _httpClient.GetWithRetryAsync(
                 $"https://ilearnres.jlu.edu.cn/resource-center/videoclass/videoClassInfo?resourceId={resourceId}");
             response.EnsureSuccessStatusCode();
             return VideoInfo.Parse(await response.Content.ReadAsStringAsync());
@@ -371,7 +571,7 @@ namespace iLearn.Services
         public async Task<string> JoinCourse(string courseId)
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            var response = await _httpClient.GetWithRetryAsync(
+            using var response = await _httpClient.GetWithRetryAsync(
                 $"https://ilearntec.jlu.edu.cn/studycenter/platform/classroom/joinClassroom?classroomCode={courseId}");
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -381,11 +581,24 @@ namespace iLearn.Services
         public async Task<UserInfo> GetUserInfo()
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            var response = await _httpClient.PostWithRetryAsync(
-                $"https://ilearntec.jlu.edu.cn/studycenter/platform/public/getUserInfo",
+            using var response = await _httpClient.PostWithRetryAsync(
+                UserInfoUrl,
                 new StringContent(""));
             response.EnsureSuccessStatusCode();
             return UserInfo.Parse(await response.Content.ReadAsStringAsync());
+        }
+
+        public void Dispose() => EndSession();
+
+        private sealed class PersistedCookie
+        {
+            public string Name { get; set; } = string.Empty;
+            public string? Value { get; set; }
+            public string Domain { get; set; } = string.Empty;
+            public string Path { get; set; } = "/";
+            public DateTime Expires { get; set; }
+            public bool Secure { get; set; }
+            public bool HttpOnly { get; set; }
         }
     }
 }

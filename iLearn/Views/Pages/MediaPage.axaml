@@ -13,19 +13,26 @@
             Padding="16">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
         <StackPanel Spacing="2">
-          <TextBlock Text="课程视频" Classes="section-title" />
-          <TextBlock Text="{Binding CurrentCourse.CourseName}" Classes="muted" />
+          <TextBlock Text="{Binding CourseVideos.CurrentCourse.CourseName, TargetNullValue=课程视频, FallbackValue=课程视频}"
+                     Classes="section-title" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding CourseVideos.VideoStatusText}" Classes="muted" TextTrimming="CharacterEllipsis" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <TextBox Width="300" Watermark="搜索视频或教师" Text="{Binding SearchQuery}" />
-          <Button Content="刷新" Classes="primary" Command="{Binding RefreshCommand}" />
+          <TextBox Width="200" Watermark="搜索视频或教师" Text="{Binding CourseVideos.SearchText}" />
+          <Button Content="刷新" Classes="quiet" Command="{Binding RefreshCommand}"
+                  IsEnabled="{Binding !CourseVideos.IsLoadingVideos}" />
+          <Button Content="下载本课程" Classes="primary" Command="{Binding OpenDownloadsCommand}"
+                  IsEnabled="{Binding CourseVideos.HasVideos}" />
         </StackPanel>
       </Grid>
     </Border>
 
-    <ProgressBar Grid.Row="1" IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
+    <Grid Grid.Row="1">
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding CourseVideos.IsLoadingVideos}" />
+    </Grid>
 
-    <ListBox Grid.Row="2" ItemsSource="{Binding MediaItems}">
+    <ListBox Grid.Row="2" ItemsSource="{Binding CourseVideos.FilteredVideos}">
       <ListBox.ItemTemplate>
         <DataTemplate>
           <Border Background="{StaticResource SurfaceBrush}"

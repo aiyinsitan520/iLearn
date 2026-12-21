@@ -1,5 +1,3 @@
-using CommunityToolkit.Mvvm.Messaging;
-using iLearn.Helpers.Messages;
 using iLearn.Models;
 using iLearn.Navigation;
 using iLearn.Notifications;
@@ -14,6 +12,7 @@ public sealed partial class CoursesViewModel : AppViewModelBase
     private readonly ILearnApiService _ilearnApiService;
     private readonly NavigationService _navigationService;
     private readonly INotificationService _notifications;
+    private readonly VideoDownloadListViewModel _courseVideos;
 
     [ObservableProperty]
     private ObservableCollection<TermInfo> _termsOptions = [];
@@ -27,11 +26,13 @@ public sealed partial class CoursesViewModel : AppViewModelBase
     public CoursesViewModel(
         ILearnApiService ilearnApiService,
         NavigationService navigationService,
-        INotificationService notifications)
+        INotificationService notifications,
+        VideoDownloadListViewModel courseVideos)
     {
         _ilearnApiService = ilearnApiService;
         _navigationService = navigationService;
         _notifications = notifications;
+        _courseVideos = courseVideos;
         _ = InitializeAsync();
     }
 
@@ -47,8 +48,8 @@ public sealed partial class CoursesViewModel : AppViewModelBase
         await InitializeAsync();
     }
 
-    [RelayCommand]
-    private void CourseSelected(ClassInfo? course)
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task CourseSelectedAsync(ClassInfo? course)
     {
         if (course is null)
         {
@@ -56,8 +57,8 @@ public sealed partial class CoursesViewModel : AppViewModelBase
             return;
         }
 
-        WeakReferenceMessenger.Default.Send(new CourseMessage { classInfo = course });
         _navigationService.NavigateTo(AppRoute.Media);
+        await _courseVideos.LoadCourseAsync(course);
     }
 
     private async Task InitializeAsync()

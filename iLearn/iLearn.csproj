@@ -27,9 +27,11 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.8" />
     <PackageReference Include="Polly" Version="8.6.3" />
     <PackageReference Include="System.Runtime.Caching" Version="9.0.8" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.8" />
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="iLearn.Tests" />
     <AvaloniaResource Include="Assets/**" />
     <Content Include="iLearn-icon.ico" />
   </ItemGroup>
@@ -62,7 +64,6 @@
     <Compile Include="Updates/UpdateService.cs" />
     <Compile Include="Helpers/DesEncryption.cs" />
     <Compile Include="Helpers/Extensions/HttpClientRetryExtensions.cs" />
-    <Compile Include="Helpers/Messages/CourseMessage.cs" />
     <Compile Include="Services/iLearnApiService.cs" />
     <Compile Include="Services/LoginResponseClassifier.cs" />
     <Compile Include="Services/FileNameService.cs" />
@@ -82,6 +83,7 @@
     <Compile Include="ViewModels/Pages/DownloadManageViewModel.cs" />
     <Compile Include="ViewModels/Pages/LocalVideoViewModel.cs" />
     <Compile Include="ViewModels/Pages/SettingViewModel.cs" />
+    <Compile Include="ViewModels/Pages/DownloadDirectoryViewModel.cs" />
     <Compile Include="ViewModels/Windows/LoginViewModel.cs" />
     <Compile Include="Views/Pages/CoursesPage.axaml.cs" />
     <Compile Include="Views/Pages/MediaPage.axaml.cs" />

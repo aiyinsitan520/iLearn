@@ -33,27 +33,32 @@ public partial class SettingViewModel : ObservableObject
     [ObservableProperty]
     private double _speedLimitMBps;
 
-    [ObservableProperty]
-    private string _downloadPath = string.Empty;
+    public DownloadDirectoryViewModel DownloadDirectory { get; }
 
     public SettingViewModel(
         AppConfig appConfig,
         IPlatformLauncher launcher,
         INotificationService notifications,
         IUpdateService updateService,
-        DownloadQueueService downloadQueue)
+        DownloadQueueService downloadQueue,
+        DownloadDirectoryViewModel downloadDirectory)
     {
         _appConfig = appConfig;
         _launcher = launcher;
         _notifications = notifications;
         _updateService = updateService;
         _downloadQueue = downloadQueue;
+        DownloadDirectory = downloadDirectory;
 
+        RefreshDownloadSettings();
+    }
+
+    private void RefreshDownloadSettings()
+    {
         _suppressSave = true;
         MaxConcurrentDownloads = _appConfig.MaxConcurrentDownloads;
         ChunkCount = _appConfig.ChunkCount;
         SpeedLimitMBps = _appConfig.SpeedLimitBytesPerSecond / (1024.0 * 1024.0);
-        DownloadPath = _appConfig.DownloadPath;
         _suppressSave = false;
     }
 
@@ -85,37 +90,27 @@ public partial class SettingViewModel : ObservableObject
         SaveDownloadSettings("下载限速已更新");
     }
 
-    partial void OnDownloadPathChanged(string value)
-    {
-        if (_suppressSave || string.IsNullOrWhiteSpace(value))
-            return;
-
-        _appConfig.DownloadPath = value;
-        SaveDownloadSettings("下载目录已更新");
-    }
-
     [RelayCommand]
     private async Task OpenDownloadPath()
     {
-        await _launcher.OpenFolderAsync(DownloadPath);
+        try
+        {
+            await _launcher.OpenFolderAsync(DownloadDirectory.CurrentPath);
+        }
+        catch (Exception ex)
+        {
+            _notifications.Show("打开下载目录失败", ex.Message, AppNotificationKind.Error);
+        }
     }
 
     [RelayCommand]
-    private void ResetDownloadSettings()
+    private async Task ResetDownloadSettings()
     {
-        _suppressSave = true;
-        MaxConcurrentDownloads = 3;
-        ChunkCount = 8;
-        SpeedLimitMBps = 0;
-        DownloadPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "iLearnVideo");
-        _suppressSave = false;
-
-        _appConfig.MaxConcurrentDownloads = MaxConcurrentDownloads;
-        _appConfig.ChunkCount = ChunkCount;
-        _appConfig.SpeedLimitBytesPerSecond = 0;
-        _appConfig.DownloadPath = DownloadPath;
-        _appConfig.Save();
-        _notifications.Show("设置已恢复", "下载设置已恢复默认值", AppNotificationKind.Success);
+        if (await DownloadDirectory.SetPathAsync(AppConfig.GetDefaultDownloadPath(), resetSettings: true))
+        {
+            RefreshDownloadSettings();
+            _downloadQueue.UpdateMaxConcurrentDownloads(MaxConcurrentDownloads);
+        }
     }
 
     [RelayCommand]
@@ -149,8 +144,15 @@ public partial class SettingViewModel : ObservableObject
 
     private void SaveDownloadSettings(string message)
     {
-        _appConfig.Save();
-        _notifications.Show("设置已保存", message, AppNotificationKind.Success);
+        try
+        {
+            _appConfig.Save();
+            _notifications.Show("设置已保存", message, AppNotificationKind.Success);
+        }
+        catch (Exception ex)
+        {
+            _notifications.Show("设置保存失败", ex.Message, AppNotificationKind.Error);
+        }
     }
 
     private static string GetAppVersion()

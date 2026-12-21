@@ -44,4 +44,45 @@ public sealed class FileSecretStoreTests
 
         Assert.Equal("old-value", await store.ReadSecretAsync("login-password", TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task CorruptSecretFile_IsRecoveredAsEmptyStore()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ilearn-secret-tests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "secrets.json");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(path, "{ this is not valid json");
+        var store = new FileSecretStore(path);
+
+        try
+        {
+            Assert.Null(await store.ReadSecretAsync("login-password", TestContext.Current.CancellationToken));
+            Assert.NotEmpty(Directory.GetFiles(directory, "secrets.json.corrupt-*.json"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InvalidBase64Secret_ReturnsNullInsteadOfThrowing()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "ilearn-secret-tests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "secrets.json");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(path, "{\"login-password\":\"not-base64\"}");
+        var store = new FileSecretStore(path);
+
+        try
+        {
+            Assert.Null(await store.ReadSecretAsync("login-password", TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
 }

@@ -1,6 +1,4 @@
 using iLearn.Downloads;
-using CommunityToolkit.Mvvm.Messaging;
-using iLearn.Helpers.Messages;
 using iLearn.Models;
 using iLearn.Notifications;
 using iLearn.Services;
@@ -14,9 +12,10 @@ public partial class VideoDownloadListViewModel : ObservableObject
     private readonly DownloadQueueService _downloadQueue;
     private readonly ILearnApiService _iLearnApiService;
     private readonly INotificationService _notifications;
-    private readonly AppConfig _appConfig;
     private bool _isUpdatingAllSelected;
     private int _loadVersion;
+
+    public DownloadDirectoryViewModel DownloadDirectory { get; }
 
     [ObservableProperty]
     private ObservableCollection<LiveAndRecordInfo> _videos = [];
@@ -46,22 +45,18 @@ public partial class VideoDownloadListViewModel : ObservableObject
     private ClassInfo? _currentCourse;
 
     public VideoDownloadListViewModel(
-        List<LiveAndRecordInfo> liveAndRecordInfos,
         DownloadQueueService downloadQueue,
         ILearnApiService iLearnApiService,
         INotificationService notifications,
-        AppConfig appConfig)
+        DownloadDirectoryViewModel downloadDirectory,
+        List<LiveAndRecordInfo>? initialVideos = null)
     {
         _downloadQueue = downloadQueue;
         _iLearnApiService = iLearnApiService;
         _notifications = notifications;
-        _appConfig = appConfig;
+        DownloadDirectory = downloadDirectory;
 
-        ReplaceVideos(liveAndRecordInfos ?? []);
-        WeakReferenceMessenger.Default.Register<CourseMessage>(this, (_, message) =>
-        {
-            _ = LoadCourseAsync(message.classInfo);
-        });
+        ReplaceVideos(initialVideos ?? []);
     }
 
     public string SelectedDownloadText => SelectedDownloadCount == 0
@@ -72,7 +67,9 @@ public partial class VideoDownloadListViewModel : ObservableObject
 
     public string DownloadHeaderText => Videos.Count == 0
         ? VideoStatusText
-        : $"{VideoStatusText} · {SelectedDownloadText}";
+        : string.IsNullOrWhiteSpace(CurrentCourse?.CourseName)
+            ? $"{VideoStatusText} · {SelectedDownloadText}"
+            : $"{CurrentCourse.CourseName} · {VideoStatusText} · {SelectedDownloadText}";
 
     public bool HasVideos => Videos.Count > 0;
 
@@ -89,6 +86,7 @@ public partial class VideoDownloadListViewModel : ObservableObject
     partial void OnSearchTextChanged(string value)
     {
         OnPropertyChanged(nameof(FilteredVideos));
+        RefreshAllSelections();
     }
 
     partial void OnIsPreparingDownloadsChanged(bool value)
@@ -125,9 +123,16 @@ public partial class VideoDownloadListViewModel : ObservableObject
 
     public async Task LoadCourseAsync(ClassInfo course)
     {
+        if (CurrentCourse == course && IsLoadingVideos)
+            return;
+
         var loadVersion = ++_loadVersion;
+        if (CurrentCourse != course)
+            SearchText = string.Empty;
+
         CurrentCourse = course;
         IsLoadingVideos = true;
+        ReplaceVideos([]);
         VideoStatusText = string.IsNullOrWhiteSpace(course.CourseName)
             ? "正在加载课程视频..."
             : $"正在加载“{course.CourseName}”的视频...";
@@ -140,7 +145,7 @@ public partial class VideoDownloadListViewModel : ObservableObject
 
             ReplaceVideos(videos);
             VideoStatusText = videos.Count == 0
-                ? "当前课程暂无可下载视频"
+                ? "当前课程暂无视频"
                 : $"共 {videos.Count} 个视频";
         }
         catch (Exception ex)
@@ -148,7 +153,6 @@ public partial class VideoDownloadListViewModel : ObservableObject
             if (loadVersion != _loadVersion)
                 return;
 
-            ReplaceVideos([]);
             VideoStatusText = "视频加载失败";
             _notifications.Show("课程视频加载失败", ex.Message, AppNotificationKind.Error);
         }
@@ -183,22 +187,47 @@ public partial class VideoDownloadListViewModel : ObservableObject
 
         IsPreparingDownloads = true;
         var queued = 0;
-        var failed = 0;
-        var subtitleResourceIds = new HashSet<string>(StringComparer.Ordinal);
 
         try
         {
-            foreach (var selection in selections)
+            // Capture the destination before the first network request for this entire batch.
+            var directory = await DownloadDirectory.CheckWritableAsync(DownloadDirectory.CurrentPath);
+            if (directory is null)
+                return;
+
+            foreach (var recording in selections.GroupBy(selection => selection.Video.ResourceId))
             {
-                var shouldQueueSubtitle = subtitleResourceIds.Add(selection.Video.ResourceId);
-                if (await DownloadVideoAsync(selection.Video, selection.Perspective, shouldQueueSubtitle))
+                VideoInfo info;
+                try
                 {
+                    info = await _iLearnApiService.GetVideoInfoAsync(recording.Key);
+                }
+                catch (Exception ex)
+                {
+                    _notifications.Show("获取视频信息失败", ex.Message, AppNotificationKind.Error);
+                    continue;
+                }
+
+                var queuedBefore = queued;
+                foreach (var selection in recording)
+                {
+                    if (!await DownloadVideoAsync(selection.Video, selection.Perspective, info, directory))
+                        continue;
+
                     queued++;
                     SetSelection(selection.Video, selection.Perspective, false);
                 }
-                else
+
+                if (queued == queuedBefore)
+                    continue;
+
+                try
                 {
-                    failed++;
+                    await DownloadSubtitleAsync(info, recording.Key, directory);
+                }
+                catch (Exception ex)
+                {
+                    _notifications.Show("字幕未加入队列", ex.Message, AppNotificationKind.Warning);
                 }
             }
         }
@@ -208,22 +237,18 @@ public partial class VideoDownloadListViewModel : ObservableObject
         }
 
         RefreshSelectedDownloadCount();
+        var failed = selections.Count - queued;
         _notifications.Show(
             "下载任务已添加",
             $"成功加入队列 {queued} 个，失败 {failed} 个",
             failed == 0 ? AppNotificationKind.Success : AppNotificationKind.Warning);
     }
 
-    private async Task<bool> DownloadVideoAsync(LiveAndRecordInfo video, string perspective, bool shouldQueueSubtitle)
+    private async Task<bool> DownloadVideoAsync(
+        LiveAndRecordInfo video, string perspective, VideoInfo videoInfo, string directory)
     {
         try
         {
-            Directory.CreateDirectory(_appConfig.DownloadPath);
-
-            var videoInfo = await _iLearnApiService.GetVideoInfoAsync(video.ResourceId);
-            if (shouldQueueSubtitle)
-                await DownloadSubtitleAsync(videoInfo, video.ResourceId);
-
             var videoSource = perspective == "HDMI"
                 ? videoInfo.VideoList.ElementAtOrDefault(1)
                 : videoInfo.VideoList.ElementAtOrDefault(0);
@@ -236,7 +261,7 @@ public partial class VideoDownloadListViewModel : ObservableObject
                 Id: $"{video.ResourceId}-{perspective}",
                 Url: videoSource.VideoPath,
                 FileName: fileName,
-                OutputDirectory: _appConfig.DownloadPath,
+                OutputDirectory: directory,
                 DisplayName: video.LiveRecordName,
                 Perspective: perspective));
             return true;
@@ -251,13 +276,13 @@ public partial class VideoDownloadListViewModel : ObservableObject
         }
     }
 
-    private async Task DownloadSubtitleAsync(VideoInfo videoInfo, string fallbackId)
+    private async Task DownloadSubtitleAsync(VideoInfo videoInfo, string fallbackId, string directory)
     {
         if (string.IsNullOrWhiteSpace(videoInfo.PhaseUrl))
             return;
 
         var fileName = FileNameService.BuildSubtitleFileName(videoInfo.ResourceName);
-        var folder = Path.Combine(_appConfig.DownloadPath, "Subtitles");
+        var folder = Path.Combine(directory, "Subtitles");
 
         await _downloadQueue.EnqueueAsync(new DownloadRequest(
             Id: $"{(string.IsNullOrWhiteSpace(videoInfo.LiveRecordId) ? fallbackId : videoInfo.LiveRecordId)}-subtitle",
@@ -276,7 +301,7 @@ public partial class VideoDownloadListViewModel : ObservableObject
         _isUpdatingAllSelected = true;
         try
         {
-            foreach (var video in Videos)
+            foreach (var video in FilteredVideos)
             {
                 if (propertyName == nameof(LiveAndRecordInfo.IsHdmiSelected))
                     video.IsHdmiSelected = selected;
@@ -297,21 +322,26 @@ public partial class VideoDownloadListViewModel : ObservableObject
         if (e.PropertyName is not (nameof(LiveAndRecordInfo.IsHdmiSelected) or nameof(LiveAndRecordInfo.IsTeacherSelected)))
             return;
 
-        if (!_isUpdatingAllSelected)
-        {
-            _isUpdatingAllSelected = true;
-            try
-            {
-                IsAllHdmiSelected = Videos.Count > 0 && Videos.All(video => video.IsHdmiSelected);
-                IsAllTeacherSelected = Videos.Count > 0 && Videos.All(video => video.IsTeacherSelected);
-            }
-            finally
-            {
-                _isUpdatingAllSelected = false;
-            }
-        }
+        if (_isUpdatingAllSelected)
+            return;
 
+        RefreshAllSelections();
         RefreshSelectedDownloadCount();
+    }
+
+    private void RefreshAllSelections()
+    {
+        _isUpdatingAllSelected = true;
+        try
+        {
+            var visible = FilteredVideos;
+            IsAllHdmiSelected = visible.Count > 0 && visible.All(video => video.IsHdmiSelected);
+            IsAllTeacherSelected = visible.Count > 0 && visible.All(video => video.IsTeacherSelected);
+        }
+        finally
+        {
+            _isUpdatingAllSelected = false;
+        }
     }
 
     private void SetSelection(LiveAndRecordInfo video, string perspective, bool selected)
@@ -337,16 +367,7 @@ public partial class VideoDownloadListViewModel : ObservableObject
         foreach (var video in Videos)
             video.PropertyChanged += OnVideoPropertyChanged;
 
-        _isUpdatingAllSelected = true;
-        try
-        {
-            IsAllHdmiSelected = false;
-            IsAllTeacherSelected = false;
-        }
-        finally
-        {
-            _isUpdatingAllSelected = false;
-        }
+        RefreshAllSelections();
 
         if (Videos.Count == 0 && CurrentCourse is null)
             VideoStatusText = "请先在“我的课程”中选择课程";

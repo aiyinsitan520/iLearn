@@ -11,7 +11,7 @@
             BorderThickness="1"
             CornerRadius="8"
             Padding="16">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="12">
         <StackPanel Spacing="2">
           <TextBlock Text="课程下载" Classes="section-title" />
           <TextBlock Text="{Binding DownloadHeaderText}" Classes="muted" />
@@ -20,7 +20,16 @@
                 Content="{Binding DownloadButtonText}"
                 Classes="primary"
                 VerticalAlignment="Center"
+                IsEnabled="{Binding !DownloadDirectory.IsBusy}"
                 Command="{Binding DownloadSelectedCommand}" />
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+          <TextBlock Text="保存到" Classes="muted" />
+          <TextBlock Grid.Column="1" Text="{Binding DownloadDirectory.CurrentPath}" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding DownloadDirectory.CurrentPath}" />
+        </Grid>
+        <Button Grid.Row="1" Grid.Column="1" Content="更改文件夹" Classes="quiet"
+                IsEnabled="{Binding !DownloadDirectory.IsBusy}"
+                Command="{Binding DownloadDirectory.ChooseCommand}" CommandParameter="{Binding $self}" />
       </Grid>
     </Border>
 

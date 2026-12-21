@@ -6,6 +6,26 @@ namespace iLearn.Tests.Platform;
 public sealed class PlatformLauncherTests
 {
     [Fact]
+    public async Task OpenFolderAsync_AcceptsShellHandoffWithoutANewProcessOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var directory = Path.GetTempPath();
+        var calls = 0;
+        var launcher = new PlatformLauncher(info =>
+        {
+            calls++;
+            Assert.True(info.UseShellExecute);
+            Assert.Equal(directory, info.FileName);
+            return null;
+        });
+
+        await launcher.OpenFolderAsync(directory, TestContext.Current.CancellationToken);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task OpenFileAsync_ThrowsWhenFileDoesNotExist()
     {
         var launcher = new PlatformLauncher();

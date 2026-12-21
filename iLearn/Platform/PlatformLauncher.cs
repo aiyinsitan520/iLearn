@@ -5,6 +5,12 @@ namespace iLearn.Platform;
 
 public sealed class PlatformLauncher : IPlatformLauncher
 {
+    private readonly Func<ProcessStartInfo, Process?> _start;
+
+    public PlatformLauncher() : this(Process.Start) { }
+
+    internal PlatformLauncher(Func<ProcessStartInfo, Process?> start) => _start = start;
+
     public Task OpenFileAsync(string path, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -44,7 +50,7 @@ public sealed class PlatformLauncher : IPlatformLauncher
         return Task.CompletedTask;
     }
 
-    private static void Launch(string target)
+    private void Launch(string target)
     {
         ProcessStartInfo startInfo;
 
@@ -79,8 +85,9 @@ public sealed class PlatformLauncher : IPlatformLauncher
             throw new PlatformNotSupportedException("Opening files, folders, and URLs is not supported on this platform.");
         }
 
-        using var process = Process.Start(startInfo);
-        if (process is null)
+        // Windows can route the request to an existing Explorer window without starting a process.
+        using var process = _start(startInfo);
+        if (process is null && !startInfo.UseShellExecute)
         {
             throw new InvalidOperationException($"Could not launch '{target}'.");
         }
