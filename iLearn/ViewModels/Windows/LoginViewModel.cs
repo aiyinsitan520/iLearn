@@ -25,8 +25,9 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
     private readonly AppConfig _appConfig;
     private readonly IServiceProvider _services;
     private readonly IPlatformLauncher _launcher;
-    private System.Timers.Timer? _countdownTimer;
-    private int _countdownSeconds;
+    private readonly TimeProvider _clock;
+    private readonly DispatcherTimer _countdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private long? _wechatSentAt;
 
     [ObservableProperty]
     private string _userName = string.Empty;
@@ -41,12 +42,14 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
     private bool _isAutoLoginEnabled;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerificationIdle))]
     private bool _isAuthenticationInProgress;
 
     [ObservableProperty]
     private string _statusText = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerificationIdle))]
     private LoginStep _currentStep = LoginStep.Password;
 
     [ObservableProperty]
@@ -59,7 +62,12 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
     private string _wechatCode = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerificationIdle))]
     private bool _isSendingWechatCode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsVerificationIdle))]
+    private bool _isRefreshingCaptcha;
 
     [ObservableProperty]
     private string _sendWechatButtonText = "发送验证码";
@@ -73,7 +81,8 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         ISecretStore secretStore,
         AppConfig appConfig,
         IServiceProvider services,
-        IPlatformLauncher launcher)
+        IPlatformLauncher launcher,
+        TimeProvider? clock = null)
     {
         _learnApiService = learnApiService;
         _notifications = notifications;
@@ -81,6 +90,8 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         _appConfig = appConfig;
         _services = services;
         _launcher = launcher;
+        _clock = clock ?? TimeProvider.System;
+        _countdownTimer.Tick += (_, _) => UpdateCountdown();
 
         IsAutoLoginEnabled = _appConfig.IsAutoLoginEnabled;
         IsRememberMeEnabled = _appConfig.IsRememberMeEnabled;
@@ -92,12 +103,17 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
                 LoginCommand.NotifyCanExecuteChanged();
                 SubmitCommand.NotifyCanExecuteChanged();
             }
-            if (e.PropertyName is nameof(ImageCaptchaCode) or nameof(WechatCode) or nameof(IsAuthenticationInProgress))
+            if (e.PropertyName == nameof(IsVerificationIdle))
+            {
+                RefreshCasCaptchaCommand.NotifyCanExecuteChanged();
+                BackToPasswordCommand.NotifyCanExecuteChanged();
+            }
+            if (e.PropertyName is nameof(ImageCaptchaCode) or nameof(WechatCode) or nameof(IsVerificationIdle))
             {
                 VerifyWechatCommand.NotifyCanExecuteChanged();
                 SubmitCommand.NotifyCanExecuteChanged();
             }
-            if (e.PropertyName is nameof(ImageCaptchaCode) or nameof(IsSendingWechatCode) or nameof(CanSendWechatCode))
+            if (e.PropertyName is nameof(ImageCaptchaCode) or nameof(IsVerificationIdle) or nameof(CanSendWechatCode))
                 SendWechatCodeCommand.NotifyCanExecuteChanged();
         };
 
@@ -108,12 +124,16 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
     public bool IsPasswordStep => CurrentStep == LoginStep.Password;
 
+    public bool IsVerificationIdle => IsWechatVerifyStep && !IsAuthenticationInProgress
+        && !IsSendingWechatCode && !IsRefreshingCaptcha;
+
     public string SubmitButtonText => CurrentStep == LoginStep.WechatVerify
         ? "提交微信验证码"
         : "验证并登录";
 
     partial void OnCurrentStepChanged(LoginStep value)
     {
+        UpdateCountdown();
         OnPropertyChanged(nameof(IsWechatVerifyStep));
         OnPropertyChanged(nameof(IsPasswordStep));
         OnPropertyChanged(nameof(SubmitButtonText));
@@ -159,8 +179,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
                     break;
                 case LoginStepResult.NeedWechatCode:
                     CurrentStep = LoginStep.WechatVerify;
-                    StatusText = "需要微信二次认证，请先刷新并输入图形验证码";
-                    await RefreshCasCaptchaAsync();
+                    await LoadCaptchaAsync();
                     break;
                 case LoginStepResult.WrongPassword:
                     ShowMessage("用户名或密码错误", "请检查后重新输入", AppNotificationKind.Error);
@@ -190,31 +209,40 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             && !string.IsNullOrWhiteSpace(UserPassword);
     }
 
-    [RelayCommand]
-    private async Task RefreshCasCaptchaAsync()
+    [RelayCommand(CanExecute = nameof(IsVerificationIdle))]
+    private Task RefreshCasCaptchaAsync() => IsVerificationIdle ? LoadCaptchaAsync() : Task.CompletedTask;
+
+    private async Task LoadCaptchaAsync(string? message = null)
     {
+        IsRefreshingCaptcha = true;
+        ImageCaptchaCode = string.Empty;
+        var previous = CaptchaImage;
+        CaptchaImage = null;
+        previous?.Dispose();
+        StatusText = "正在加载图形验证码…";
         try
         {
             var bytes = await _learnApiService.GetCasCaptchaBytesAsync();
             await using var stream = new MemoryStream(bytes);
             CaptchaImage = new Bitmap(stream);
-            StatusText = "验证码已刷新";
+            StatusText = message ?? "请输入图形验证码";
         }
         catch
         {
             ShowMessage("验证码加载失败", "请检查网络后重试", AppNotificationKind.Warning);
-            StatusText = "验证码加载失败";
+            StatusText = "图形验证码加载失败，请点击刷新";
+        }
+        finally
+        {
+            IsRefreshingCaptcha = false;
         }
     }
 
     [RelayCommand(CanExecute = nameof(CanSendWechat))]
     private async Task SendWechatCodeAsync()
     {
-        if (string.IsNullOrWhiteSpace(ImageCaptchaCode))
-        {
-            ShowMessage("请输入图形验证码", "发送微信验证码前需要先填写图形验证码", AppNotificationKind.Info);
+        if (!CanSendWechat())
             return;
-        }
 
         IsSendingWechatCode = true;
         StatusText = "正在发送微信验证码...";
@@ -225,22 +253,23 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             switch (result)
             {
                 case ILearnApiService.WechatCodeRequestResult.Success:
-                    StartCountdown(120);
+                    _wechatSentAt = _clock.GetTimestamp();
+                    UpdateCountdown();
+                    WechatCode = string.Empty;
                     ShowMessage("微信验证码已发送", "请在智慧吉大小程序中查收", AppNotificationKind.Success);
                     StatusText = "微信验证码已发送";
                     break;
                 case ILearnApiService.WechatCodeRequestResult.CaptchaError:
                     ShowMessage("图形验证码错误", "请刷新后重新输入", AppNotificationKind.Warning);
-                    ImageCaptchaCode = string.Empty;
-                    await RefreshCasCaptchaAsync();
+                    await LoadCaptchaAsync("图形验证码错误，请按新图片重新输入");
                     break;
                 case ILearnApiService.WechatCodeRequestResult.TooFrequent:
                     ShowMessage("发送过于频繁", "请稍后再试", AppNotificationKind.Warning);
-                    StatusText = "发送过于频繁";
+                    StatusText = "发送过于频繁，请稍后再试";
                     break;
                 case ILearnApiService.WechatCodeRequestResult.SessionExpired:
                     ShowMessage("认证会话已过期", "请返回账号密码步骤重新登录", AppNotificationKind.Error);
-                    StatusText = "认证会话已过期";
+                    StatusText = "认证已过期，请返回账号密码登录";
                     break;
                 default:
                     ShowMessage("发送失败", "请稍后重试", AppNotificationKind.Error);
@@ -251,8 +280,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         catch
         {
             ShowMessage("网络请求失败", "请检查网络连接后重试", AppNotificationKind.Error);
-            StatusText = "网络请求失败";
-            await RefreshCasCaptchaAsync();
+            await LoadCaptchaAsync("发送失败，请检查网络并输入新图形验证码");
         }
         finally
         {
@@ -262,15 +290,14 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
     private bool CanSendWechat()
     {
-        return CanSendWechatCode
-            && !IsSendingWechatCode
+        return IsVerificationIdle && CanSendWechatCode
             && !string.IsNullOrWhiteSpace(ImageCaptchaCode);
     }
 
     [RelayCommand(CanExecute = nameof(CanVerifyWechat))]
     private async Task VerifyWechatAsync()
     {
-        if (IsAuthenticationInProgress)
+        if (!CanVerifyWechat())
             return;
 
         IsAuthenticationInProgress = true;
@@ -287,7 +314,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             {
                 ShowMessage("验证码错误", "请重新输入微信验证码", AppNotificationKind.Warning);
                 WechatCode = string.Empty;
-                await RefreshCasCaptchaAsync();
+                await LoadCaptchaAsync("验证失败，请重新输入图形和微信验证码");
             }
         }
         catch (Exception ex)
@@ -302,19 +329,21 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
     private bool CanVerifyWechat()
     {
-        return !IsAuthenticationInProgress
+        return IsVerificationIdle
             && !string.IsNullOrWhiteSpace(ImageCaptchaCode)
             && !string.IsNullOrWhiteSpace(WechatCode);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsVerificationIdle))]
     private void BackToPassword()
     {
+        if (!IsVerificationIdle)
+            return;
+
         CurrentStep = LoginStep.Password;
         ImageCaptchaCode = string.Empty;
         WechatCode = string.Empty;
         StatusText = string.Empty;
-        StopCountdown();
     }
 
     [RelayCommand]
@@ -390,8 +419,6 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
     private async Task OnLoginSuccessAsync()
     {
-        StopCountdown();
-
         if (IsRememberMeEnabled)
         {
             _appConfig.UserName = UserName;
@@ -423,6 +450,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         ShowMessage("登录成功", "正在打开主界面", AppNotificationKind.Success);
 
         OpenMainWindow();
+        _countdownTimer.Stop();
     }
 
     private void OpenMainWindow()
@@ -437,38 +465,24 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void StartCountdown(int seconds)
+    private void UpdateCountdown()
     {
-        StopCountdown();
-        _countdownSeconds = seconds;
-        CanSendWechatCode = false;
-        SendWechatButtonText = $"重新发送 ({_countdownSeconds}s)";
-
-        _countdownTimer = new System.Timers.Timer(1000);
-        _countdownTimer.Elapsed += (_, _) =>
+        // The timer only repaints the label. Navigation and delayed ticks must not extend the cooldown.
+        var remaining = _wechatSentAt is long sentAt
+            ? ILearnApiService.WechatResendInterval - _clock.GetElapsedTime(sentAt)
+            : TimeSpan.Zero;
+        if (remaining <= TimeSpan.Zero)
         {
-            _countdownSeconds--;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_countdownSeconds <= 0)
-                {
-                    StopCountdown();
-                    SendWechatButtonText = "发送验证码";
-                    CanSendWechatCode = true;
-                    return;
-                }
+            _countdownTimer.Stop();
+            _wechatSentAt = null;
+            SendWechatButtonText = "发送验证码";
+            CanSendWechatCode = true;
+            return;
+        }
 
-                SendWechatButtonText = $"重新发送 ({_countdownSeconds}s)";
-            });
-        };
-        _countdownTimer.Start();
-    }
-
-    private void StopCountdown()
-    {
-        _countdownTimer?.Stop();
-        _countdownTimer?.Dispose();
-        _countdownTimer = null;
+        CanSendWechatCode = false;
+        SendWechatButtonText = $"重新发送 ({Math.Ceiling(remaining.TotalSeconds)}s)";
+        _countdownTimer.IsEnabled = IsWechatVerifyStep;
     }
 
     private void ShowLoginError(Exception ex)
@@ -488,7 +502,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        StopCountdown();
+        _countdownTimer.Stop();
         CaptchaImage?.Dispose();
     }
 }

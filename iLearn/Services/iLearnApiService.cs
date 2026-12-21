@@ -196,6 +196,8 @@ namespace iLearn.Services
 
         // ── 请求微信验证码 ──
 
+        internal static readonly TimeSpan WechatResendInterval = TimeSpan.FromMinutes(2);
+
         public enum WechatCodeRequestResult
         {
             Success,
@@ -207,20 +209,29 @@ namespace iLearn.Services
 
         public virtual async Task<WechatCodeRequestResult> RequestWechatCodeAsync(string imageCaptcha)
         {
+            const string resultName = "recheck_mobile_error_info";
+            var endpoint = new Uri($"{CAS_BASE}/recheckcode");
+            // A response without a result must not inherit a previous send's success.
+            foreach (Cookie cookie in _cookieContainer.GetCookies(endpoint))
+            {
+                if (cookie.Name.Equals(resultName, StringComparison.OrdinalIgnoreCase))
+                    cookie.Expired = true;
+            }
+
             var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _cookieContainer.Add(
                 new Uri($"{CAS_BASE}/"),
-                new Cookie("recheck_djsendtime", (time + 120000).ToString()));
+                new Cookie("recheck_djsendtime", (time + (long)WechatResendInterval.TotalMilliseconds).ToString()));
 
             using var req = new HttpRequestMessage(HttpMethod.Get,
-                $"{CAS_BASE}/recheckcode?code={Uri.EscapeDataString(imageCaptcha)}&t={time}");
+                $"{endpoint}?code={Uri.EscapeDataString(imageCaptcha)}&t={time}");
             req.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
             req.Headers.TryAddWithoutValidation("Referer", $"{CAS_BASE}/login?service={Uri.EscapeDataString(CAS_SERVICE)}");
 
             using var resp = await _httpClient.SendAsync(req);
             resp.EnsureSuccessStatusCode();
 
-            var resultCookie = _cookieContainer.GetCookies(new Uri($"{CAS_BASE}/recheckcode"))["recheck_mobile_error_info"];
+            var resultCookie = _cookieContainer.GetCookies(endpoint)[resultName];
             if (resultCookie == null)
                 return WechatCodeRequestResult.Failed;
 

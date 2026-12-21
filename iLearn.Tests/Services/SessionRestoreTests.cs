@@ -9,6 +9,41 @@ public sealed class SessionRestoreTests
     private const string Session = """[{"Name":"sid","Value":"old","Domain":"ilearntec.jlu.edu.cn","Path":"/studycenter"}]""";
 
     [Theory]
+    [InlineData(null, ILearnApiService.WechatCodeRequestResult.Failed)]
+    [InlineData("img_code_error", ILearnApiService.WechatCodeRequestResult.CaptchaError)]
+    [InlineData("get_times_more", ILearnApiService.WechatCodeRequestResult.TooFrequent)]
+    [InlineData("success", ILearnApiService.WechatCodeRequestResult.Success)]
+    public async Task Resend_OnlyUsesThisRequestsResultCookie(
+        string? nextResult, ILearnApiService.WechatCodeRequestResult expected)
+    {
+        var sends = 0;
+        using var api = new ILearnApiService((jar, _) => new Handler(request =>
+        {
+            var url = request.RequestUri!;
+            if (url.AbsolutePath == "/tpass/login")
+            {
+                jar.SetCookies(url, "session=keep; Path=/tpass");
+                return Ok(request.Method == HttpMethod.Get
+                    ? """<input name="lt" value="token"><input name="execution" value="form">"""
+                    : """<input name="WxCode">""");
+            }
+
+            Assert.Equal("/tpass/recheckcode", url.AbsolutePath);
+            Assert.Equal("keep", jar.GetCookies(url)["session"]?.Value);
+            Assert.NotNull(jar.GetCookies(url)["recheck_djsendtime"]);
+            var result = ++sends == 1 ? "success" : nextResult;
+            if (result is not null)
+                jar.SetCookies(url, $"recheck_mobile_error_info={result}; Path=/tpass");
+            return Ok("");
+        }));
+
+        Assert.Equal(LoginStepResult.NeedWechatCode, await api.LoginStep1Async("student", "example"));
+        Assert.Equal(ILearnApiService.WechatCodeRequestResult.Success, await api.RequestWechatCodeAsync("first"));
+        Assert.Equal(expected, await api.RequestWechatCodeAsync("second"));
+        Assert.Equal(2, sends);
+    }
+
+    [Theory]
     [InlineData(");")]
     [InlineData(");\r\n")]
     [InlineData(",1);")]

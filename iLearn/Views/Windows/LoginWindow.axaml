@@ -25,8 +25,16 @@
         <Image Source="avares://iLearn/Assets/iLearn.png"
                Width="118"
                Height="118"
-               Stretch="Uniform" />
+               Classes.compact="{Binding IsWechatVerifyStep}"
+               Stretch="Uniform">
+          <Image.Styles>
+            <Style Selector="Image.compact">
+              <Setter Property="MaxHeight" Value="72" />
+            </Style>
+          </Image.Styles>
+        </Image>
         <TextBlock Text="请登录您的账户"
+                   IsVisible="{Binding IsPasswordStep}"
                    FontSize="13"
                    Classes="muted"
                    HorizontalAlignment="Center" />
@@ -80,7 +88,7 @@
           <StackPanel Spacing="13">
             <StackPanel Spacing="4">
               <TextBlock Text="微信二次认证" FontSize="18" FontWeight="SemiBold" />
-              <TextBlock Text="请先填写图形验证码，再获取智慧吉大小程序验证码。"
+              <TextBlock Text="填写图形验证码后点击发送，在「智慧吉大」小程序查收微信验证码。"
                          Classes="muted"
                          TextWrapping="Wrap" />
             </StackPanel>
@@ -98,13 +106,13 @@
                       Command="{Binding RefreshCasCaptchaCommand}" />
             </Grid>
 
-            <TextBox Watermark="图形验证码" Text="{Binding ImageCaptchaCode}" />
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-              <TextBox Watermark="微信验证码" Text="{Binding WechatCode}" />
+              <TextBox Watermark="图形验证码" Text="{Binding ImageCaptchaCode}" IsEnabled="{Binding IsVerificationIdle}" />
               <Button Grid.Column="1"
                       Content="{Binding SendWechatButtonText}"
                       Command="{Binding SendWechatCodeCommand}" />
             </Grid>
+            <TextBox Watermark="微信验证码" Text="{Binding WechatCode}" IsEnabled="{Binding !IsSendingWechatCode}" />
 
             <Button Content="{Binding SubmitButtonText}"
                     Classes="primary"

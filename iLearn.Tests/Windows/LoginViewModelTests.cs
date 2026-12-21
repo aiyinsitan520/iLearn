@@ -67,6 +67,77 @@ public sealed class LoginViewModelTests
     }
 
     [Fact]
+    public async Task Resend_AfterReturningToLogin_UsesElapsedTimeAndRequiresNewCaptcha()
+    {
+        var clock = new ManualClock();
+        var api = new FakeILearnApiService { Step1Result = LoginStepResult.NeedWechatCode };
+        using var vm = CreateViewModel(api, clock: clock);
+        vm.UserName = "student";
+        vm.UserPassword = "password";
+        await vm.SubmitCommand.ExecuteAsync(null);
+        vm.ImageCaptchaCode = "first";
+        await vm.SendWechatCodeCommand.ExecuteAsync(null);
+        Assert.Equal("重新发送 (120s)", vm.SendWechatButtonText);
+
+        clock.Advance(TimeSpan.FromSeconds(25));
+        vm.BackToPasswordCommand.Execute(null);
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal("重新发送 (95s)", vm.SendWechatButtonText);
+        vm.ImageCaptchaCode = "second";
+        Assert.False(vm.SendWechatCodeCommand.CanExecute(null));
+        await vm.SendWechatCodeCommand.ExecuteAsync(null);
+        Assert.Equal(1, api.SendCalls);
+
+        vm.BackToPasswordCommand.Execute(null);
+        clock.Advance(TimeSpan.FromMilliseconds(94_999));
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal("重新发送 (1s)", vm.SendWechatButtonText);
+        vm.BackToPasswordCommand.Execute(null);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal("发送验证码", vm.SendWechatButtonText);
+        Assert.True(vm.CanSendWechatCode);
+        Assert.False(vm.SendWechatCodeCommand.CanExecute(null));
+        vm.ImageCaptchaCode = "third";
+        Assert.True(vm.SendWechatCodeCommand.CanExecute(null));
+        await vm.SendWechatCodeCommand.ExecuteAsync(null);
+        Assert.Equal(2, api.SendCalls);
+        Assert.Equal("重新发送 (120s)", vm.SendWechatButtonText);
+    }
+
+    [Fact]
+    public async Task PendingSend_BlocksOverlappingActions_AndFailureAllowsRetry()
+    {
+        var pending = new TaskCompletionSource<ILearnApiService.WechatCodeRequestResult>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var api = new FakeILearnApiService
+        {
+            Step1Result = LoginStepResult.NeedWechatCode,
+            SendResult = pending.Task
+        };
+        using var vm = CreateViewModel(api);
+        vm.UserName = "student";
+        vm.UserPassword = "password";
+        await vm.SubmitCommand.ExecuteAsync(null);
+        vm.ImageCaptchaCode = "first";
+        vm.WechatCode = "example";
+        var send = vm.SendWechatCodeCommand.ExecuteAsync(null);
+        Assert.False(vm.BackToPasswordCommand.CanExecute(null));
+        Assert.False(vm.RefreshCasCaptchaCommand.CanExecute(null));
+        Assert.False(vm.SubmitCommand.CanExecute(null));
+        Assert.False(vm.SendWechatCodeCommand.CanExecute(null));
+        pending.SetResult(ILearnApiService.WechatCodeRequestResult.TooFrequent);
+        await send;
+        Assert.True(vm.IsVerificationIdle);
+        Assert.True(vm.SendWechatCodeCommand.CanExecute(null));
+        Assert.Equal("发送验证码", vm.SendWechatButtonText);
+        await vm.RefreshCasCaptchaCommand.ExecuteAsync(null);
+        Assert.Empty(vm.ImageCaptchaCode);
+        Assert.False(vm.SendWechatCodeCommand.CanExecute(null));
+        Assert.Equal(1, api.SendCalls);
+    }
+
+    [Fact]
     public async Task Startup_RestoresSessionBeforeSubmittingCredentials()
     {
         var api = new FakeILearnApiService { RestoreSessionResult = true };
@@ -111,7 +182,8 @@ public sealed class LoginViewModelTests
     private static LoginViewModel CreateViewModel(
         FakeILearnApiService api,
         AppConfig? config = null,
-        InMemorySecretStore? secrets = null)
+        InMemorySecretStore? secrets = null,
+        TimeProvider? clock = null)
     {
         var services = new ServiceCollection().BuildServiceProvider();
         return new LoginViewModel(
@@ -120,13 +192,25 @@ public sealed class LoginViewModelTests
             secrets ?? new InMemorySecretStore(),
             config ?? new AppConfig(),
             services,
-            new NoopLauncher());
+            new NoopLauncher(),
+            clock);
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(TimeSpan elapsed) => _ticks += elapsed.Ticks;
     }
 
     private sealed class FakeILearnApiService : ILearnApiService
     {
         public int Step1Calls { get; private set; }
         public int Step2Calls { get; private set; }
+        public int SendCalls { get; private set; }
+        public Task<WechatCodeRequestResult> SendResult { get; init; } =
+            Task.FromResult(WechatCodeRequestResult.Success);
         public int RestoreSessionCalls { get; private set; }
         public bool RestoreSessionResult { get; set; }
         public LoginStepResult Step1Result { get; set; } = LoginStepResult.Success;
@@ -160,6 +244,12 @@ public sealed class LoginViewModelTests
         public override Task<byte[]> GetCasCaptchaBytesAsync()
         {
             return Task.FromResult(Array.Empty<byte>());
+        }
+
+        public override Task<WechatCodeRequestResult> RequestWechatCodeAsync(string imageCaptcha)
+        {
+            SendCalls++;
+            return SendResult;
         }
     }
 
