@@ -1,96 +1,84 @@
-<Window
-    x:Class="iLearn.Views.Windows.MainWindow"
+﻿<Window x:Class="iLearn.Views.Windows.MainWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:iLearn.ViewModels"
-    x:DataType="vm:ShellViewModel"
-    x:CompileBindings="False"
-    Width="1580"
-    Height="760"
-    MinWidth="980"
-    MinHeight="640"
-    Icon="avares://iLearn/Assets/iLearn.png"
-    Title="iLearn">
-  <Grid ColumnDefinitions="232,*" Background="{StaticResource AppBackgroundBrush}">
-    <Border Grid.Column="0" Background="{StaticResource SidebarBrush}" Padding="18">
-      <DockPanel LastChildFill="True">
-        <StackPanel DockPanel.Dock="Top" Margin="0,4,0,24" Spacing="4">
-          <TextBlock Text="iLearn"
-                     FontSize="30"
-                     FontWeight="SemiBold"
-                     Foreground="#F8FBFC" />
-          <TextBlock Text="学在吉大"
-                     FontSize="12"
-                     Foreground="#8FA4B1" />
+    x:DataType="vm:ShellViewModel" x:CompileBindings="False"
+    Width="1220" Height="760" MinWidth="960" MinHeight="600"
+    WindowStartupLocation="CenterScreen" Icon="avares://iLearn/Assets/iLearn.png"
+    Title="{Binding CurrentRouteTitle, StringFormat='{}{0} · iLearn', FallbackValue=iLearn}">
+  <Window.Styles>
+    <Style Selector="Path.nav-icon">
+      <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+      <Setter Property="StrokeThickness" Value="1.8" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=Home]">
+      <Setter Property="Data" Value="M12 6 Q7 3 2 5 V19 Q7 17 12 20 Q17 17 22 19 V5 Q17 3 12 6 V20" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=Video]">
+      <Setter Property="Data" Value="M5 4 H19 Q22 4 22 7 V17 Q22 20 19 20 H5 Q2 20 2 17 V7 Q2 4 5 4Z M10 9 L15 12 L10 15 Z" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=Download]">
+      <Setter Property="Data" Value="M12 3 V15 M7 10 L12 15 L17 10 M3 15 V18 Q3 21 6 21 H18 Q21 21 21 18 V15" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=ListChecks]">
+      <Setter Property="Data" Value="M3 6 L5 8 L8 4 M12 6 H21 M3 13 L5 15 L8 11 M12 13 H21 M3 20 H8 M12 20 H21" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=FolderVideo]">
+      <Setter Property="Data" Value="M2 7 Q2 4 5 4 H9 L12 7 H19 Q22 7 22 10 V17 Q22 20 19 20 H5 Q2 20 2 17 Z M10 11 L15 13.5 L10 16 Z" />
+    </Style>
+    <Style Selector="Path.nav-icon[Tag=Settings]">
+      <Setter Property="Data" Value="M3 7 H7 M13 7 H21 M3 17 H11 M17 17 H21 M7 7 A3 3 0 1 1 13 7 A3 3 0 1 1 7 7 M11 17 A3 3 0 1 1 17 17 A3 3 0 1 1 11 17" />
+    </Style>
+  </Window.Styles>
+  <Grid ColumnDefinitions="206,*" Background="{StaticResource AppBackgroundBrush}">
+    <Border Background="#ECF5FF" BorderBrush="#DAE7F6" BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Margin="24,28,12,32" Spacing="12">
+          <Image Source="avares://iLearn/Assets/iLearn.png" Width="48" Height="48" />
+          <StackPanel VerticalAlignment="Center" Spacing="2">
+            <TextBlock Text="iLearn" FontSize="23" FontWeight="Bold" Foreground="#173E78" />
+            <TextBlock Text="学在吉大" Foreground="#48658B" FontSize="12" LetterSpacing="2" />
+          </StackPanel>
         </StackPanel>
-
-        <ItemsControl ItemsSource="{Binding Items}">
+        <ItemsControl Grid.Row="1" ItemsSource="{Binding Items}" Margin="16,0">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Button Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                      CommandParameter="{Binding}"
-                      Margin="0,0,0,8"
-                      Classes="nav"
-                      Background="{Binding BackgroundBrush}"
-                      Foreground="{Binding ForegroundBrush}">
-                <Grid ColumnDefinitions="3,*" ColumnSpacing="10">
-                  <Border Background="{Binding IndicatorBrush}" CornerRadius="2" />
-                  <TextBlock Grid.Column="1"
-                             Text="{Binding Title}"
-                             FontSize="14"
-                             FontWeight="SemiBold"
-                             Foreground="{Binding ForegroundBrush}" />
-                </Grid>
+                      CommandParameter="{Binding}" AutomationProperties.Name="{Binding Title}"
+                      Margin="0,0,0,6" Classes="nav" Classes.active="{Binding IsSelected}">
+                <StackPanel Orientation="Horizontal" Spacing="13">
+                  <Path Classes="nav-icon" Tag="{Binding IconKey}" />
+                  <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                </StackPanel>
               </Button>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </DockPanel>
+        <ContentControl Grid.Row="2" Classes="campus" />
+      </Grid>
     </Border>
-
-    <Grid Grid.Column="1" RowDefinitions="Auto,*">
-      <Border Background="{StaticResource SurfaceBrush}"
-              BorderBrush="{StaticResource BorderBrushSoft}"
-              BorderThickness="0,0,0,1"
-              Padding="30,18">
-        <Grid ColumnDefinitions="*,Auto">
-          <StackPanel Spacing="2">
-            <TextBlock Text="{Binding CurrentRouteTitle}" Classes="page-title" />
-          </StackPanel>
-        </Grid>
-      </Border>
-
-      <Border Grid.Row="1" Padding="30">
-        <ContentControl Name="PageHost" />
-      </Border>
-
-      <ItemsControl Grid.Row="1"
-                    ItemsSource="{Binding Notifications.Items}"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Bottom"
-                    Margin="28"
-                    Width="420"
-                    ZIndex="20">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <Border Background="{Binding BackgroundBrush}"
-                    BorderBrush="{Binding BorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="14,13"
-                    Margin="0,0,0,10"
-                    BoxShadow="0 10 24 0 #1F13202A">
-              <Grid ColumnDefinitions="4,*" ColumnSpacing="12">
-                <Border Background="{Binding AccentBrush}" CornerRadius="2" />
-                <StackPanel Grid.Column="1" Spacing="3">
-                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
-                  <TextBlock Text="{Binding Message}" Classes="muted" TextWrapping="Wrap" />
-                </StackPanel>
-              </Grid>
-            </Border>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </Grid>
+    <ContentControl Grid.Column="1" Name="PageHost" Margin="28,26,28,22"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+    <ItemsControl Grid.Column="1" ItemsSource="{Binding Notifications.Items}" HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom" Margin="28" Width="390" ZIndex="20">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Background="{Binding BackgroundBrush}" BorderBrush="{Binding BorderBrush}" BorderThickness="1"
+                  CornerRadius="12" Padding="16,14" Margin="0,0,0,8" BoxShadow="0 6 18 0 #17112E63">
+            <Grid ColumnDefinitions="4,*" ColumnSpacing="12">
+              <Border Background="{Binding AccentBrush}" CornerRadius="2" />
+              <StackPanel Grid.Column="1" Spacing="3">
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
+                <TextBlock Text="{Binding Message}" Classes="muted" TextWrapping="Wrap" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
   </Grid>
 </Window>

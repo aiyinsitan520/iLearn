@@ -34,9 +34,8 @@
         public string? OpenType { get; set; }
         public string? AreaSchoolNames { get; set; }
 
-        public string CoverImageUrl => NormalizeImageUrl(Cover)
-            ?? NormalizeImageUrl(TeaImg)
-            ?? "avares://iLearn/Assets/iLearn.png";
+        public string? CourseImageUrl => NormalizeImageUrl(Cover) ?? NormalizeImageUrl(TeaImg);
+        public string CoverImageUrl => CourseImageUrl ?? "avares://iLearn/Assets/iLearn.png";
 
         public static List<ClassInfo> Parse(string json)
         {

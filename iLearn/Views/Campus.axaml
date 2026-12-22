@@ -1,0 +1,51 @@
+﻿<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- A single scalable winter scene for the sign-in panel and the navigation rail. -->
+  <Style Selector="ContentControl.campus">
+    <Setter Property="IsHitTestVisible" Value="False" />
+    <Setter Property="VerticalAlignment" Value="Bottom" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Viewbox Stretch="Uniform">
+          <Canvas Width="360" Height="276" ClipToBounds="True">
+            <Ellipse Canvas.Left="230" Canvas.Top="30" Width="66" Height="66" Fill="#FFEDC3" />
+            <Path Fill="#C9FFFFFF" Data="M-10 77 Q0 66 20 68 Q45 39 71 62 Q84 58 94 67 Q121 66 130 77 Z M215 80 Q228 71 244 74 Q255 60 272 72 Q296 51 320 73 Q340 70 354 80Z" />
+            <Path Stroke="#4981BE" StrokeThickness="2" StrokeLineCap="Round"
+                  Data="M104 34 Q110 33 115 39 Q117 32 126 30 M138 19 Q142 18 146 22 Q148 17 154 16 M69 46 Q73 45 76 49 Q79 44 83 44" />
+            <Path Fill="#94C2F1" Data="M0 136 Q40 89 105 127 Q172 72 226 126 Q300 94 360 131 V205 H0Z" />
+            <Path Fill="#79A9E0" Data="M0 148 L18 121 L38 146 L53 122 L68 150 L96 135 L126 152 L263 150 L305 119 L326 146 L350 115 L360 123 V209 H0Z" />
+            <!-- Library wings and snowy rooflines -->
+            <Path Fill="#4D79B9" Data="M40 141 L65 122 H295 L320 141 V205 H40Z" />
+            <Path Fill="#F5FAFF" Data="M39 138 L64 119 H296 L321 138 H313 L293 124 H67 L47 138Z M45 143 H315 V201 H45Z" />
+            <Path Fill="#C1DAFA" Data="M45 143 H315 V149 H45Z M45 167 H315 V172 H45Z M40 194 H320 V204 H40Z" />
+            <Path Stroke="#729CD3" StrokeThickness="9" StrokeDashArray="1,0.9"
+                  Data="M62 155 H141 M62 183 H141 M224 155 H303 M224 183 H303" />
+            <Path Fill="#FFD891" Data="M79 150 H88 V160 H79Z M113 178 H122 V188 H113Z M258 150 H267 V160 H258Z M275 178 H284 V188 H275Z" />
+            <!-- Central tower, clock, portico and steps -->
+            <Path Stroke="#4875B1" StrokeThickness="2" Data="M180 42 V69" />
+            <Path Fill="#F58478" Data="M181 42 Q191 38 202 42 V52 Q192 48 181 52Z" />
+            <Path Fill="#FFF9EB" Data="M155 84 H205 V138 H155Z" />
+            <Path Fill="#426DAC" Data="M148 86 L180 60 L212 86Z M151 86 H209 V91 H151Z" />
+            <Path Fill="White" Data="M146 84 L180 56 L214 84 H206 L180 64 L154 84Z" />
+            <Ellipse Canvas.Left="168" Canvas.Top="94" Width="24" Height="24" Fill="White" Stroke="#5385C6" StrokeThickness="3" />
+            <Path Stroke="#315785" StrokeThickness="2" StrokeLineCap="Round" Data="M180 99 V106 L186 109" />
+            <Path Fill="#8CB4E5" Data="M117 141 H243 V204 H117Z" />
+            <Path Fill="#30568C" Data="M134 146 H226 V201 H134Z" />
+            <Path Fill="#FFDDA4" Data="M166 201 V179 A14 14 0 0 1 194 179 V201Z" />
+            <Path Stroke="#4269A3" StrokeThickness="2" Data="M180 165 V201 M166 180 H194" />
+            <Path Fill="#FFFFFF" Data="M108 144 L180 115 L252 144 V151 H108Z M123 151 H134 V200 H123Z M148 151 H159 V200 H148Z M201 151 H212 V200 H201Z M226 151 H237 V200 H226Z M112 199 H248 V205 H112Z M104 207 H256 V213 H104Z" />
+            <Path Fill="#6391CF" Data="M124 142 L180 120 L236 142Z M116 151 H244 V155 H116Z M109 204 H251 V208 H109Z" />
+            <Path Fill="#FFF5DB" Data="M174 135 L180 129 L186 135 L180 141Z" />
+            <!-- Snow drifts and pines -->
+            <Path Fill="#F9FCFF" Data="M0 196 Q74 189 116 210 H244 Q305 188 360 195 V276 H0Z" />
+            <Path Fill="#C8E2FF" Data="M0 228 Q62 210 170 211 Q95 219 95 232 Q98 243 212 246 Q268 248 320 276 H0Z" />
+            <Path Fill="#A2C9F4" Data="M0 243 Q68 229 119 246 T239 276 H0Z M360 218 Q287 214 245 238 Q311 230 360 253Z" />
+            <Path Fill="#386CAB" Data="M30 96 L6 142 H17 L-2 175 H10 L-10 210 H70 L50 175 H62 L43 142 H54Z M324 111 L302 151 H313 L292 181 H303 L284 211 H364 L345 181 H356 L335 151 H346Z" />
+            <Path Fill="#6397D6" Data="M73 149 L54 181 H63 L43 215 H103 L83 181 H92Z M284 155 L268 181 H275 L257 211 H311 L293 181 H300Z" />
+            <Path Fill="#F2F9FF" Data="M30 95 L13 128 L30 120 L47 128Z M30 133 L4 165 L30 157 L56 165Z M324 110 L307 142 L324 135 L341 142Z M324 148 L298 174 L324 168 L350 174Z M73 149 L58 175 L73 169 L88 175Z M284 154 L270 177 L284 173 L298 177Z" />
+            <Path Stroke="White" StrokeThickness="2.2" StrokeLineCap="Round" Data="M43 16 V24 M39 20 H47 M323 33 V41 M319 37 H327 M118 93 V99 M115 96 H121 M232 111 V117 M229 114 H235 M81 234 V242 M77 238 H85 M307 250 V258 M303 254 H311" />
+          </Canvas>
+        </Viewbox>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</Styles>

@@ -1,80 +1,77 @@
-<UserControl
-    x:Class="iLearn.Views.Pages.CoursesPage"
-    xmlns="https://github.com/avaloniaui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:iLearn.Controls"
-    xmlns:vm="using:iLearn.ViewModels.Pages"
-    x:DataType="vm:CoursesViewModel"
-    x:CompileBindings="False">
-  <Grid RowDefinitions="Auto,Auto,*" RowSpacing="16">
-    <Border Background="{StaticResource SurfaceBrush}"
-            BorderBrush="{StaticResource BorderBrushSoft}"
-            BorderThickness="1"
-            CornerRadius="8"
-            Padding="16">
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-        <StackPanel Spacing="2">
-          <TextBlock Text="课程列表" Classes="section-title" />
-          <TextBlock Text="{Binding StatusText}" Classes="muted" />
-        </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <ComboBox Width="260" ItemsSource="{Binding TermsOptions}" SelectedItem="{Binding SelectedTerm}" />
-          <Button Content="刷新" Classes="primary" Command="{Binding RefreshCommand}" />
-        </StackPanel>
-      </Grid>
-    </Border>
-
+﻿<UserControl x:Class="iLearn.Views.Pages.CoursesPage"
+    xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:iLearn.Controls" xmlns:vm="using:iLearn.ViewModels.Pages"
+    x:DataType="vm:CoursesViewModel" x:CompileBindings="False">
+  <UserControl.Styles>
+    <Style Selector="Border.cover">
+      <Setter Property="Background" Value="#AACDF7" />
+    </Style>
+    <Style Selector="ContentPresenter:nth-child(4n+2) Border.cover">
+      <Setter Property="Background" Value="#A1DACF" />
+    </Style>
+    <Style Selector="ContentPresenter:nth-child(4n+3) Border.cover">
+      <Setter Property="Background" Value="#C4BDF1" />
+    </Style>
+    <Style Selector="ContentPresenter:nth-child(4n+4) Border.cover">
+      <Setter Property="Background" Value="#F7CAAC" />
+    </Style>
+    <Style Selector="Button.course:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#F2F7FF" />
+      <Setter Property="BorderBrush" Value="#81ABEF" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,20,*">
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+      <StackPanel Spacing="5">
+        <TextBlock Text="我的课程" Classes="page-title" />
+        <TextBlock Text="{Binding StatusText}" Classes="muted" />
+      </StackPanel>
+      <ComboBox Grid.Column="1" Width="244" VerticalAlignment="Center" AutomationProperties.Name="学期"
+                ItemsSource="{Binding TermsOptions}" SelectedItem="{Binding SelectedTerm}" />
+      <Button Grid.Column="2" Content="刷新" Classes="primary" VerticalAlignment="Center" Command="{Binding RefreshCommand}" />
+    </Grid>
     <ProgressBar Grid.Row="1" IsIndeterminate="True" IsVisible="{Binding IsBusy}" />
-
-    <ScrollViewer Grid.Row="2">
+    <ScrollViewer Grid.Row="2" Margin="-8,0,-8,0" HorizontalScrollBarVisibility="Disabled">
       <ItemsControl ItemsSource="{Binding MyCourses}">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
-            <WrapPanel />
+            <UniformGrid Columns="3" SizeChanged="ResizeCourseGrid" />
           </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <Button Command="{Binding DataContext.CourseSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                    CommandParameter="{Binding}"
-                    Width="318"
-                    Height="214"
-                    Margin="0,0,16,16"
-                    Padding="0"
-                    Background="{StaticResource SurfaceBrush}"
-                    BorderBrush="{StaticResource BorderBrushSoft}">
-              <Grid RowDefinitions="112,*,Auto">
-                <Border Background="{StaticResource AccentSoftBrush}"
-                        CornerRadius="8,8,0,0"
-                        ClipToBounds="True">
+            <Button Classes="course" Command="{Binding DataContext.CourseSelectedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    CommandParameter="{Binding}" AutomationProperties.Name="{Binding CourseName}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Height="224" Margin="8,0,8,16" Padding="0" CornerRadius="14"
+                    BorderBrush="{StaticResource BorderBrushSoft}" ToolTip.Tip="{Binding CourseName}">
+              <Grid RowDefinitions="124,*,Auto">
+                <Border Classes="cover" CornerRadius="13,13,0,0" ClipToBounds="True">
                   <Grid>
-                    <controls:RemoteImage SourceUrl="{Binding CoverImageUrl}"
-                                          FallbackSourceUrl="avares://iLearn/Assets/iLearn.png"
-                                          Stretch="UniformToFill" />
-                    <Border Background="#A617212B"
-                            Padding="10,5"
-                            HorizontalAlignment="Left"
-                            VerticalAlignment="Bottom"
-                            CornerRadius="0,6,0,0">
-                      <TextBlock Text="{Binding StatusName}"
-                                 FontSize="13"
-                                 FontWeight="SemiBold"
-                                 Foreground="White" />
+                    <Viewbox Stretch="UniformToFill">
+                      <Canvas Width="340" Height="126">
+                        <Ellipse Width="210" Height="210" Canvas.Left="188" Canvas.Top="-108" Fill="#45FFFFFF" />
+                        <Path Fill="#16315DA9" Data="M0 47 Q90 25 171 93 Q251 160 340 86 V126 H0Z" />
+                        <Path Fill="#55FFFFFF" Data="M0 86 Q85 128 166 80 T340 56 V126 H0Z" />
+                        <Path Fill="White" Data="M131 44 Q148 36 167 48 V89 Q147 77 131 85 Z M173 48 Q192 36 209 44 V85 Q192 77 173 89 Z" />
+                        <Path Stroke="#86517BB5" StrokeThickness="2.5" StrokeLineCap="Round"
+                              Data="M125 51 V91 Q149 83 170 96 Q191 83 215 91 V51 M141 55 Q149 53 158 57 M141 65 Q149 63 158 67 M182 57 Q193 53 200 55 M182 67 Q193 63 200 65" />
+                      </Canvas>
+                    </Viewbox>
+                    <controls:RemoteImage SourceUrl="{Binding CourseImageUrl}" FallbackSourceUrl="{x:Null}" Stretch="UniformToFill" />
+                    <Border Background="#DB233D60" Padding="9,4" Margin="12" IsVisible="{Binding StatusName, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                            HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="6">
+                      <TextBlock Text="{Binding StatusName}" FontSize="12" Foreground="White" />
                     </Border>
                   </Grid>
                 </Border>
-                <StackPanel Grid.Row="1" Spacing="7" Margin="16,14,16,8">
-                  <TextBlock Text="{Binding CourseName}"
-                             FontSize="16"
-                             FontWeight="SemiBold"
-                             TextWrapping="Wrap"
-                             MaxLines="2" />
-                  <TextBlock Text="{Binding TeacherName}" Classes="muted" />
-                </StackPanel>
-                <Border Grid.Row="1"
-                        Height="1"
-                        Background="{StaticResource BorderBrushSoft}"
-                        VerticalAlignment="Bottom" />
+                <TextBlock Grid.Row="1" Text="{Binding CourseName}" Margin="16,12,16,0" FontSize="16" FontWeight="SemiBold"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" />
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="16,0,16,14">
+                  <TextBlock Text="{Binding TeacherName}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                  <Path Grid.Column="1" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.8" StrokeLineCap="Round"
+                        Data="M1 9 H16 M10 3 L16 9 L10 15" Width="18" Height="18" />
+                </Grid>
               </Grid>
             </Button>
           </DataTemplate>

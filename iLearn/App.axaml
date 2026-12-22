@@ -1,102 +1,142 @@
-<Application
+﻿<Application
     x:Class="iLearn.App"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:semi="https://irihi.tech/semi"
     xmlns:ursaSemi="https://irihi.tech/ursa/themes/semi">
   <Application.Resources>
-    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F4F7F8" />
+    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F6F9FE" />
     <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#FBFDFD" />
-    <SolidColorBrush x:Key="SidebarBrush" Color="#13202A" />
-    <SolidColorBrush x:Key="SidebarHoverBrush" Color="#1B2B36" />
-    <SolidColorBrush x:Key="InkBrush" Color="#17212B" />
-    <SolidColorBrush x:Key="MutedBrush" Color="#5C6B78" />
-    <SolidColorBrush x:Key="SubtleBrush" Color="#7B8794" />
-    <SolidColorBrush x:Key="BorderBrushSoft" Color="#E8EEF2" />
-    <SolidColorBrush x:Key="BorderBrushStrong" Color="#DDE5EA" />
-    <SolidColorBrush x:Key="AccentBrush" Color="#0F766E" />
-    <SolidColorBrush x:Key="AccentHoverBrush" Color="#0B625C" />
-    <SolidColorBrush x:Key="AccentSoftBrush" Color="#E5F4F1" />
-    <SolidColorBrush x:Key="DangerBrush" Color="#B42318" />
-    <SolidColorBrush x:Key="WarningBrush" Color="#B7791F" />
-    <SolidColorBrush x:Key="InfoBrush" Color="#2563EB" />
+    <SolidColorBrush x:Key="InkBrush" Color="#172F53" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#536987" />
+    <SolidColorBrush x:Key="SubtleBrush" Color="#617593" />
+    <SolidColorBrush x:Key="BorderBrushSoft" Color="#E2EBF5" />
+    <SolidColorBrush x:Key="BorderBrushStrong" Color="#CCD9EC" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#2E5CD5" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#224AB9" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#E9F1FF" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#B53845" />
+    <LinearGradientBrush x:Key="SkyBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Offset="0" Color="#EDF7FF" />
+      <GradientStop Offset="0.65" Color="#B9DDFE" />
+      <GradientStop Offset="1" Color="#EAF5FF" />
+    </LinearGradientBrush>
   </Application.Resources>
-
   <Application.Styles>
     <semi:SemiTheme Locale="zh-CN" />
     <ursaSemi:SemiTheme Locale="zh-CN" />
-
-    <Style Selector="TextBlock">
+    <StyleInclude Source="avares://iLearn/Views/Campus.axaml" />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Inter, Microsoft YaHei UI, Microsoft YaHei, sans-serif" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+      <Setter Property="FontSize" Value="14" />
     </Style>
-
     <Style Selector="TextBlock.muted">
       <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
     </Style>
-
     <Style Selector="TextBlock.subtle">
       <Setter Property="Foreground" Value="{StaticResource SubtleBrush}" />
+      <Setter Property="FontSize" Value="13" />
     </Style>
-
     <Style Selector="TextBlock.page-title">
-      <Setter Property="FontSize" Value="28" />
-      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="26" />
+      <Setter Property="FontWeight" Value="Bold" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
-
     <Style Selector="TextBlock.section-title">
-      <Setter Property="FontSize" Value="18" />
+      <Setter Property="FontSize" Value="17" />
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
-
+    <Style Selector="Border.sheet">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="18" />
+      <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSoft}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <Style Selector="Button">
-      <Setter Property="MinHeight" Value="36" />
-      <Setter Property="Padding" Value="14,8" />
-      <Setter Property="CornerRadius" Value="7" />
-      <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="Padding" Value="15,8" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Background" Value="White" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
       <Setter Property="BorderBrush" Value="{StaticResource BorderBrushStrong}" />
       <Setter Property="BorderThickness" Value="1" />
     </Style>
-
-    <Style Selector="Button.primary">
+    <Style Selector="Button.primary, Button.nav.active">
       <Setter Property="Background" Value="{StaticResource AccentBrush}" />
       <Setter Property="Foreground" Value="White" />
-      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-
     <Style Selector="Button.quiet">
-      <Setter Property="Background" Value="{StaticResource SurfaceRaisedBrush}" />
-      <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
-      <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSoft}" />
+      <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
+      <Setter Property="Foreground" Value="#264FAB" />
+      <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
-
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,4" />
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
     <Style Selector="Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
-      <Setter Property="MinHeight" Value="42" />
-      <Setter Property="Padding" Value="12,10" />
-      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="MinHeight" Value="46" />
+      <Setter Property="Padding" Value="18,10" />
+      <Setter Property="CornerRadius" Value="11" />
       <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FontSize" Value="15" />
     </Style>
-
+    <Style Selector="Button.nav:not(.active)">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#3F597D" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#DBEAFE" />
+      <Setter Property="BorderBrush" Value="#B4D0F6" />
+      <Setter Property="Foreground" Value="#224AB9" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.nav.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource AccentHoverBrush}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
     <Style Selector="TextBox, ComboBox, NumericUpDown">
-      <Setter Property="MinHeight" Value="38" />
-      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="MinHeight" Value="40" />
+      <Setter Property="CornerRadius" Value="9" />
       <Setter Property="BorderBrush" Value="{StaticResource BorderBrushStrong}" />
-      <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+      <Setter Property="Background" Value="White" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
-
     <Style Selector="ProgressBar">
-      <Setter Property="Height" Value="4" />
+      <Setter Property="Height" Value="5" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Background" Value="{StaticResource AccentSoftBrush}" />
     </Style>
-
     <Style Selector="ListBox">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="Border.record">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="Padding" Value="18,14" />
+      <Setter Property="BorderBrush" Value="{StaticResource BorderBrushSoft}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover Border.record">
+      <Setter Property="Background" Value="#F1F7FF" />
     </Style>
   </Application.Styles>
 </Application>
