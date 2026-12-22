@@ -33,9 +33,9 @@ namespace iLearn.Services
         private const string CAS_BASE = "https://cas.jlu.edu.cn/tpass";
         private const string CAS_SERVICE = "https://jwcidentity.jlu.edu.cn/iplat-pass-jlu/thirdLogin/jlu/login";
         private const string ILEARN_CAS = "https://ilearn.jlu.edu.cn/cas-server";
-        private const string ILEARN_IPLAT = "https://ilearn.jlu.edu.cn/iplat";
         private const string ILEARNTEC = "https://ilearntec.jlu.edu.cn";
-        private const string ILEARNTEC_SERVICE = $"{ILEARNTEC}/";
+        private const string StudyCenterService = $"{ILEARNTEC}/studycenter/platform/main/index";
+        private const string CourseCenterService = $"{ILEARNTEC}/coursecenter/main/index";
 
         public ILearnApiService()
             : this((cookies, redirect) => new HttpClientHandler
@@ -299,7 +299,7 @@ namespace iLearn.Services
 
         private async Task<bool> FollowJwcAndCompleteLoginAsync(string redirectUrl)
         {
-            using var jwcResp = await _httpClient.GetWithRetryAsync(redirectUrl);
+            using var jwcResp = await _httpClient.GetAsync(redirectUrl);
             EnsureLoginResponse(jwcResp, "教务系统跳转");
 
             return await CompleteLoginFromJwcRelayPageAsync(await jwcResp.Content.ReadAsStringAsync());
@@ -321,8 +321,10 @@ namespace iLearn.Services
 
         private async Task<bool> CompleteILearnLoginAsync(string username, string password)
         {
+            // CAS binds the single-use ticket to this exact service URL.
+            var casLogin = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(StudyCenterService)}";
             var ts0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var getNonceUrl = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&get-lt=true&callback=jsonpcallback&n={ts0 + 1}&_={ts0}";
+            var getNonceUrl = $"{casLogin}&get-lt=true&callback=jsonpcallback&n={ts0 + 1}&_={ts0}";
 
             using var nonceResp = await _httpClient.GetWithRetryAsync(getNonceUrl);
             EnsureLoginResponse(nonceResp, "iLearn 登录准备");
@@ -344,8 +346,7 @@ namespace iLearn.Services
             var passwordBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(password));
             var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-            var loginUrl = $"{ILEARN_CAS}/login?" +
-                $"service={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&" +
+            var loginUrl = $"{casLogin}&" +
                 $"username={Uri.EscapeDataString(username)}&" +
                 $"password={Uri.EscapeDataString(passwordBase64)}&" +
                 $"isajax=true&isframe=true&_eventId=submit&" +
@@ -353,7 +354,7 @@ namespace iLearn.Services
                 $"execution={Uri.EscapeDataString(execution)}&" +
                 $"type=pwd&callback=logincallback&n={ts + 1}&_={ts}";
 
-            using var loginResp = await _httpClient.GetWithRetryAsync(loginUrl);
+            using var loginResp = await _httpClient.GetAsync(loginUrl);
             EnsureLoginResponse(loginResp, "iLearn 登录票据申请");
 
             var loginText = await loginResp.Content.ReadAsStringAsync();
@@ -369,57 +370,27 @@ namespace iLearn.Services
                 return false;
 
             var ticket = ticketEl.GetString();
-            if (string.IsNullOrEmpty(ticket))
+            if (string.IsNullOrWhiteSpace(ticket))
                 return false;
 
-            var ssoUrl = $"{ILEARN_IPLAT}/ssoservice?ssoservice={Uri.EscapeDataString(ILEARNTEC_SERVICE)}&ticket={Uri.EscapeDataString(ticket)}";
-            var studyUrl = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString($"{ILEARNTEC}/studycenter/platform/main/index")}";
-            string? deniedPage = null;
-            foreach (var (url, stage) in new[]
-            {
-                (ssoUrl, "iLearn 单点登录"),
-                ($"{ILEARNTEC}/coursecenter/main/index", "课程中心首页"),
-                (studyUrl, "学习中心登录")
-            })
-            {
-                using var response = await _httpClient.GetWithRetryAsync(url);
-                // The handler follows redirects. Only a final iLearn landing page may be
-                // unavailable independently of the API session, never the ticket issuer.
-                if (response.StatusCode == HttpStatusCode.Forbidden
-                    && GetLandingPageName(response.RequestMessage?.RequestUri ?? new Uri(url)) is { } page)
-                {
-                    deniedPage ??= page;
-                    continue;
-                }
+            using var study = await _httpClient.GetAsync($"{StudyCenterService}?ticket={Uri.EscapeDataString(ticket)}");
+            EnsureLoginResponse(study, "学习中心票据验证");
 
-                EnsureLoginResponse(response, stage);
-            }
+            // A 200 response can also be the sign-in form following a redirect.
+            if (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0)
+                throw new InvalidOperationException("学习中心未建立登录会话，请重新登录。");
+            if (!await ValidateSessionAsync(CancellationToken.None, isNewLogin: true))
+                throw new InvalidOperationException("学习中心未返回有效的用户信息，请重新登录。");
 
-            if (deniedPage is not null
-                && (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0
-                    || !await ValidateSessionAsync(CancellationToken.None)))
-            {
-                throw new HttpRequestException($"{deniedPage}返回 403，未能确认登录。请重新登录。",
-                    null, HttpStatusCode.Forbidden);
-            }
+            // Let the course center initiate its own CAS redirect. Never reuse the study ticket.
+            // A denied course landing page doesn't invalidate the confirmed study session.
+            using var course = await _httpClient.GetAsync(CourseCenterService);
+            if (course.StatusCode != HttpStatusCode.Forbidden
+                || course.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Path) != CourseCenterService)
+                EnsureLoginResponse(course, "课程中心登录");
 
             Logined = true;
             return true;
-        }
-
-        private static string? GetLandingPageName(Uri target)
-        {
-            if (target.GetLeftPart(UriPartial.Authority) != ILEARNTEC)
-                return null;
-
-            return target.AbsolutePath switch
-            {
-                "/" => "iLearn 首页",
-                "/coursecenter/main/index" => "课程中心首页",
-                "/studycenter/platform/main/index" => "学习中心首页",
-                "/courselibrary-web/index" => "课程库首页",
-                _ => null
-            };
         }
 
         private static void EnsureLoginResponse(HttpResponseMessage response, string stage)
@@ -483,12 +454,13 @@ namespace iLearn.Services
 
         private const string UserInfoUrl = $"{ILEARNTEC}/studycenter/platform/public/getUserInfo";
 
-        private async Task<bool> ValidateSessionAsync(CancellationToken cancellationToken)
+        private async Task<bool> ValidateSessionAsync(CancellationToken cancellationToken, bool isNewLogin = false)
         {
-            using var content = new StringContent(string.Empty);
-            using var response = await _noRedirectClient.PostAsync(UserInfoUrl, content, cancellationToken);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                || (int)response.StatusCode is >= 300 and < 400)
+            using var request = new HttpRequestMessage(HttpMethod.Post, UserInfoUrl);
+            request.Headers.Add("Visit-Type", "web");
+            using var response = await _noRedirectClient.SendAsync(request, cancellationToken);
+            if (!isNewLogin && (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                || (int)response.StatusCode is >= 300 and < 400))
                 return false;
             // A timeout or a server outage is not evidence that the session expired.
             EnsureLoginResponse(response, "iLearn 用户信息验证");
@@ -498,6 +470,8 @@ namespace iLearn.Services
                 using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
+                    || (root.TryGetProperty("location", out var location)
+                        && location.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(location.GetString()))
                     || (root.TryGetProperty("code", out var code) && code.ToString() is not ("0" or "0000" or "000000" or "200" or "success"))
                     || (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
                     || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)

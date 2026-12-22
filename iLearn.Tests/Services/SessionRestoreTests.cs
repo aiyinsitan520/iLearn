@@ -57,11 +57,11 @@ public sealed class SessionRestoreTests
             """<input id="username" value="relay"><input id="password" value="value">""",
             """jsonpcallback( {"lt":"token","execution":"form"} );""",
             """logincallback({"ticket":"test"}""" + suffix,
-            "OK", "OK", "OK"
+            "OK", """{"code":200,"data":{"memberId":"student"}}""", "OK"
         ]);
         using (var original = new ILearnApiService((jar, _) => new Handler(request =>
         {
-            if (replies.Count == 1)
+            if (replies.Count == 3)
             {
                 jar.Add(new Uri("https://ilearntec.jlu.edu.cn/studycenter/"),
                     new Cookie("sid", "study", "/studycenter") { Secure = true, HttpOnly = true, Expires = expiry });
@@ -87,6 +87,7 @@ public sealed class SessionRestoreTests
             calls++;
             Assert.False(redirects);
             Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("web", Assert.Single(request.Headers.GetValues("Visit-Type")));
             Assert.Equal("https://ilearntec.jlu.edu.cn/studycenter/platform/public/getUserInfo", request.RequestUri!.AbsoluteUri);
             var sid = jar.GetCookies(request.RequestUri)["sid"];
             Assert.NotNull(sid);
@@ -108,6 +109,7 @@ public sealed class SessionRestoreTests
     [InlineData(302, "")]
     [InlineData(200, "<html>login</html>")]
     [InlineData(200, """{"code":401,"data":{"studentId":"stale"}}""")]
+    [InlineData(200, """{"location":"/login","data":{"studentId":"stale"}}""")]
     [InlineData(200, """{"success":false,"data":{"memberId":"stale"}}""")]
     [InlineData(200, """{"data":{}}""")]
     [InlineData(200, """{"data":{"studyNo":"  "}}""")]
