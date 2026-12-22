@@ -168,7 +168,7 @@ public sealed class LoginViewModelTests
     [Fact]
     public async Task Startup_RestoresSessionBeforeSubmittingCredentials()
     {
-        var api = new FakeILearnApiService { RestoreSessionResult = true };
+        var api = new FakeILearnApiService { RestoreSessionResult = true, ExportedSession = "renewed" };
         var config = new AppConfig
         {
             IsRememberMeEnabled = true,
@@ -184,6 +184,25 @@ public sealed class LoginViewModelTests
 
         Assert.Equal(0, api.Step1Calls);
         Assert.Equal(1, api.RestoreSessionCalls);
+        Assert.Equal("renewed", await secrets.ReadSecretAsync("session-cookies", TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(true, "current")]
+    [InlineData(false, null)]
+    public async Task SignIn_PersistsSessionOnlyWithAutoLogin(bool enabled, string? expected)
+    {
+        var secrets = new InMemorySecretStore();
+        var ct = TestContext.Current.CancellationToken;
+        await secrets.SaveSecretAsync("session-cookies", "old", ct);
+        var api = new FakeILearnApiService { ExportedSession = "current" };
+        using var vm = CreateViewModel(api, new AppConfig(), secrets);
+        vm.IsAutoLoginEnabled = enabled;
+        vm.UserName = "student";
+        vm.UserPassword = "example";
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal(1, api.Step1Calls);
+        Assert.Equal(expected, await secrets.ReadSecretAsync("session-cookies", ct));
     }
 
     [Fact]
@@ -241,6 +260,7 @@ public sealed class LoginViewModelTests
             Task.FromResult(WechatCodeRequestResult.Success);
         public int RestoreSessionCalls { get; private set; }
         public bool RestoreSessionResult { get; set; }
+        public string? ExportedSession { get; init; }
         public LoginStepResult Step1Result { get; set; } = LoginStepResult.Success;
         public LoginStepResult Step2Result { get; set; } = LoginStepResult.Success;
         public Exception? Step2Error { get; init; }
@@ -255,7 +275,7 @@ public sealed class LoginViewModelTests
 
         public override string? ExportSession()
         {
-            return null;
+            return ExportedSession;
         }
 
         public override Task<LoginStepResult> LoginStep1Async(string username, string password)

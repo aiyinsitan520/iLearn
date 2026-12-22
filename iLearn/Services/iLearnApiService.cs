@@ -29,11 +29,14 @@ namespace iLearn.Services
         private string? _pendingLt;
         private string? _pendingExecution;
         private string? _pendingEventId;
+        private List<TermInfo>? _initialTerms;
 
         private const string CAS_BASE = "https://cas.jlu.edu.cn/tpass";
         private const string CAS_SERVICE = "https://jwcidentity.jlu.edu.cn/iplat-pass-jlu/thirdLogin/jlu/login";
         private const string ILEARN_CAS = "https://ilearn.jlu.edu.cn/cas-server";
+        private const string ILEARN_IPLAT = "https://ilearn.jlu.edu.cn/iplat";
         private const string ILEARNTEC = "https://ilearntec.jlu.edu.cn";
+        private const string TermsUrl = $"{ILEARNTEC}/studycenter/platform/common/termList";
         private const string StudyCenterService = $"{ILEARNTEC}/studycenter/platform/main/index";
         private const string CourseCenterService = $"{ILEARNTEC}/coursecenter/main/index";
 
@@ -64,6 +67,7 @@ namespace iLearn.Services
         private void EndSession()
         {
             Logined = false;
+            _initialTerms = null;
             ClearPendingState();
             _httpClient?.Dispose();
             _noRedirectClient?.Dispose();
@@ -163,10 +167,11 @@ namespace iLearn.Services
             try
             {
                 RestoreCookies(cookies);
-                if (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0)
+                if (_cookieContainer.GetCookies(new Uri(TermsUrl)).Count == 0)
                     return false;
 
-                Logined = await ValidateSessionAsync(cancellationToken);
+                (_initialTerms, _) = await LoadInitialTermsAsync(_noRedirectClient, cancellationToken);
+                Logined = _initialTerms is not null;
                 return Logined;
             }
             finally
@@ -178,7 +183,7 @@ namespace iLearn.Services
 
         public virtual string? ExportSession()
         {
-            if (!Logined || !_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Cast<Cookie>().Any(CanPersist))
+            if (!Logined || !_cookieContainer.GetCookies(new Uri(TermsUrl)).Cast<Cookie>().Any(CanPersist))
                 return null;
 
             var cookies = CaptureCookies();
@@ -321,8 +326,9 @@ namespace iLearn.Services
 
         private async Task<bool> CompleteILearnLoginAsync(string username, string password)
         {
-            // CAS binds the single-use ticket to this exact service URL.
-            var casLogin = $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(StudyCenterService)}";
+            // Upstream requests a homepage ticket, including the trailing slash.
+            var service = Uri.EscapeDataString($"{ILEARNTEC}/");
+            var casLogin = $"{ILEARN_CAS}/login?service={service}";
             var ts0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var getNonceUrl = $"{casLogin}&get-lt=true&callback=jsonpcallback&n={ts0 + 1}&_={ts0}";
 
@@ -373,21 +379,19 @@ namespace iLearn.Services
             if (string.IsNullOrWhiteSpace(ticket))
                 return false;
 
-            using var study = await _httpClient.GetAsync($"{StudyCenterService}?ticket={Uri.EscapeDataString(ticket)}");
-            EnsureLoginResponse(study, "学习中心票据验证");
-
-            // A 200 response can also be the sign-in form following a redirect.
-            if (_cookieContainer.GetCookies(new Uri(UserInfoUrl)).Count == 0)
-                throw new InvalidOperationException("学习中心未建立登录会话，请重新登录。");
-            if (!await ValidateSessionAsync(CancellationToken.None, isNewLogin: true))
-                throw new InvalidOperationException("学习中心未返回有效的用户信息，请重新登录。");
-
-            // Let the course center initiate its own CAS redirect. Never reuse the study ticket.
-            // A denied course landing page doesn't invalidate the confirmed study session.
+            // Match upstream's three navigations with one cookie jar. A landing page
+            // can return 403 even after setting cookies needed by the next service.
+            using var sso = await _httpClient.GetAsync(
+                $"{ILEARN_IPLAT}/ssoservice?ssoservice={service}&ticket={Uri.EscapeDataString(ticket)}");
             using var course = await _httpClient.GetAsync(CourseCenterService);
-            if (course.StatusCode != HttpStatusCode.Forbidden
-                || course.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Path) != CourseCenterService)
-                EnsureLoginResponse(course, "课程中心登录");
+            using var study = await _httpClient.GetAsync(
+                $"{ILEARN_CAS}/login?service={Uri.EscapeDataString(StudyCenterService)}");
+
+            // Use the first real course-page request before saving the session.
+            (_initialTerms, var failure) = await LoadInitialTermsAsync(_httpClient, CancellationToken.None);
+            if (_initialTerms is null)
+                throw new InvalidOperationException(
+                    $"学期列表{failure}。单点登录 {(int)sso.StatusCode}，课程中心 {(int)course.StatusCode}，学习中心 {(int)study.StatusCode}。");
 
             Logined = true;
             return true;
@@ -454,44 +458,39 @@ namespace iLearn.Services
 
         private const string UserInfoUrl = $"{ILEARNTEC}/studycenter/platform/public/getUserInfo";
 
-        private async Task<bool> ValidateSessionAsync(CancellationToken cancellationToken, bool isNewLogin = false)
+        private static async Task<(List<TermInfo>? Terms, string? Failure)> LoadInitialTermsAsync(
+            HttpClient client, CancellationToken cancellationToken)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, UserInfoUrl);
-            request.Headers.Add("Visit-Type", "web");
-            using var response = await _noRedirectClient.SendAsync(request, cancellationToken);
-            if (!isNewLogin && (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-                || (int)response.StatusCode is >= 300 and < 400))
-                return false;
+            using var content = new StringContent("");
+            using var response = await client.PostAsync(TermsUrl, content, cancellationToken);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+                || (int)response.StatusCode is >= 300 and < 400)
+                return (null, $"请求失败（HTTP {(int)response.StatusCode}）");
             // A timeout or a server outage is not evidence that the session expired.
-            EnsureLoginResponse(response, "iLearn 用户信息验证");
+            EnsureLoginResponse(response, "读取学期列表");
 
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             try
             {
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                using var doc = JsonDocument.Parse(body);
                 var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object
-                    || (root.TryGetProperty("location", out var location)
-                        && location.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(location.GetString()))
-                    || (root.TryGetProperty("code", out var code) && code.ToString() is not ("0" or "0000" or "000000" or "200" or "success"))
-                    || (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
-                    || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-                    return false;
+                if (root.ValueKind != JsonValueKind.Object)
+                    return (null, "格式异常");
+                if (root.TryGetProperty("code", out var code) && code.ToString() is "401" or "403" or "5101")
+                    return (null, $"要求重新登录（{code}）");
+                if (root.TryGetProperty("location", out var location)
+                    && location.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(location.GetString()))
+                    return (null, "返回了跳转地址");
+                if ((root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                    || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
+                    || !data.TryGetProperty("dataList", out var terms) || terms.ValueKind != JsonValueKind.Array)
+                    return (null, "未返回数据");
 
-                foreach (var field in data.EnumerateObject())
-                {
-                    if (field.Name.ToLowerInvariant() is not ("studentid" or "studyno" or "memberid" or "username"))
-                        continue;
-
-                    if (field.Value.ValueKind is JsonValueKind.String or JsonValueKind.Number
-                        && !string.IsNullOrWhiteSpace(field.Value.ToString()))
-                        return true;
-                }
-
-                return false;
+                return (JsonApiResponse.DeserializeList<TermInfo>(terms), null);
             }
             catch (JsonException)
             {
-                return false;
+                return (null, "格式异常");
             }
         }
 
@@ -566,9 +565,9 @@ namespace iLearn.Services
         public virtual async Task<List<TermInfo>> GetTermsAsync()
         {
             if (!Logined) throw new InvalidOperationException("Not logged in.");
-            using var response = await _httpClient.PostWithRetryAsync(
-                "https://ilearntec.jlu.edu.cn/studycenter/platform/common/termList",
-                new StringContent(""));
+            if (Interlocked.Exchange(ref _initialTerms, null) is { } terms)
+                return terms;
+            using var response = await _httpClient.PostWithRetryAsync(TermsUrl, new StringContent(""));
             response.EnsureSuccessStatusCode();
             return TermInfo.Parse(await response.Content.ReadAsStringAsync());
         }

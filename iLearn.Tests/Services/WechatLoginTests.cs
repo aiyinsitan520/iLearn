@@ -11,8 +11,6 @@ public sealed class WechatLoginTests
     [InlineData(4, "教务系统跳转")]
     [InlineData(5, "iLearn 登录准备")]
     [InlineData(6, "iLearn 登录票据申请")]
-    [InlineData(7, "学习中心票据验证")]
-    [InlineData(8, "iLearn 用户信息验证")]
     public async Task RequiredRequestDenied_ReportsStageAndStops(int deniedStep, string stage)
     {
         var flow = new LoginFlow(deniedStep);
@@ -34,8 +32,10 @@ public sealed class WechatLoginTests
 
     [Theory]
     [InlineData(0)]
+    [InlineData(7)]
+    [InlineData(8)]
     [InlineData(9)]
-    public async Task StudySession_IsVerifiedBeforeOpeningCourseCenter(int deniedStep)
+    public async Task OriginalHandoff_UsesCourseDataEvenWhenLandingPageIsDenied(int deniedStep)
     {
         var flow = new LoginFlow(deniedStep);
         using var api = flow.CreateService();
@@ -43,32 +43,37 @@ public sealed class WechatLoginTests
         Assert.Equal(LoginStepResult.Success, await api.LoginStep2Async("image", "wechat"));
         Assert.True(api.Logined);
         Assert.NotNull(api.ExportSession());
-        Assert.Equal(9, flow.Requests);
+        Assert.Equal("2026", Assert.Single(await api.GetTermsAsync()).Year);
+        Assert.Equal(10, flow.Requests);
+        Assert.Equal("2027", Assert.Single(await api.GetTermsAsync()).Year);
+        Assert.Equal(11, flow.Requests);
     }
 
     [Theory]
     [InlineData("<html>login</html>")]
     [InlineData("""{"data":{}}""")]
-    [InlineData("""{"location":"/login","data":{"memberId":"stale"}}""")]
-    [InlineData("""{"code":403,"data":{"memberId":"stale"}}""")]
+    [InlineData("""{"code":"5101","location":"/login","data":null}""")]
+    [InlineData("""{"code":403,"data":{"dataList":[]}}""")]
     public async Task UnconfirmedSession_RejectsLoginAndDoesNotReuseCode(string body)
     {
-        var flow = new LoginFlow(0) { UserInfo = body };
+        var flow = new LoginFlow(7) { Terms = body };
         using var api = flow.CreateService();
         await api.LoginStep1Async("student", "example");
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             api.LoginStep2Async("image", "wechat"));
-        Assert.Contains("用户信息", error.Message);
+        Assert.Contains("学期列表", error.Message);
+        Assert.Contains("403", error.Message);
+        Assert.DoesNotContain("private", error.Message);
         Assert.False(api.Logined);
         Assert.Null(api.ExportSession());
         Assert.Equal(LoginStepResult.Failed, await api.LoginStep2Async("image", "wechat"));
-        Assert.Equal(8, flow.Requests);
+        Assert.Equal(10, flow.Requests);
     }
 
     [Theory]
     [InlineData(4)]
     [InlineData(6)]
-    [InlineData(7)]
+    [InlineData(10)]
     public async Task SingleUseCredentials_AreNotReplayedAfterServiceError(int step)
     {
         var flow = new LoginFlow(step) { FailureStatus = HttpStatusCode.BadGateway };
@@ -81,75 +86,84 @@ public sealed class WechatLoginTests
         Assert.Null(api.ExportSession());
     }
 
-    [Fact]
-    public async Task SignInFormWithoutSessionCookie_DoesNotCountAsSuccess()
+    [Theory]
+    [InlineData("""logincallback({"login":"fails","ticket":"private"});""")]
+    [InlineData("""logincallback({"ticket":""});""")]
+    [InlineData("""logincallback({});""")]
+    public async Task RejectedOrMissingTicket_NeverStartsHandoff(string jsonp)
     {
-        var flow = new LoginFlow(0) { SetStudyCookie = false };
+        var flow = new LoginFlow(0) { Login = jsonp };
         using var api = flow.CreateService();
         await api.LoginStep1Async("student", "example");
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.LoginStep2Async("image", "wechat"));
-        Assert.Contains("未建立登录会话", error.Message);
-        Assert.Equal(7, flow.Requests);
+        Assert.Equal(LoginStepResult.Failed, await api.LoginStep2Async("image", "wechat"));
+        Assert.Equal(6, flow.Requests);
         Assert.False(api.Logined);
     }
 
     [Fact]
-    public async Task UnrelatedRedirectDenied_DoesNotAttemptToContinue()
+    public async Task TermListForbidden_DoesNotSaveTheSession()
     {
-        var flow = new LoginFlow(9) { FinalUrl = "https://other.example/coursecenter/main/index" };
+        var flow = new LoginFlow(10);
         using var api = flow.CreateService();
         await api.LoginStep1Async("student", "example");
-        await Assert.ThrowsAsync<HttpRequestException>(() => api.LoginStep2Async("image", "wechat"));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => api.LoginStep2Async("image", "wechat"));
+        Assert.Contains("学期列表请求失败（HTTP 403）", error.Message);
         Assert.False(api.Logined);
-        Assert.Equal(9, flow.Requests);
+        Assert.Null(api.ExportSession());
+        Assert.Equal(10, flow.Requests);
     }
 
     private sealed class LoginFlow(int deniedStep)
     {
         public int Requests { get; private set; }
-        public string? FinalUrl { get; init; }
-        public bool SetStudyCookie { get; init; } = true;
         public HttpStatusCode FailureStatus { get; init; } = HttpStatusCode.Forbidden;
-        public string UserInfo { get; init; } = """{"code":200,"data":{"memberId":"student"}}""";
+        public string Login { get; init; } = """logincallback({"ticket":"private+/=&"});""";
+        public string Terms { get; init; } = """{"data":{"dataList":[{"year":"2026"}]}}""";
 
         public ILearnApiService CreateService() => new((jar, followRedirects) =>
             new Handler(request =>
             {
                 var url = request.RequestUri!;
                 Requests++;
-                const string study = "https://ilearntec.jlu.edu.cn/studycenter/platform/main/index";
+                const string home = "https://ilearntec.jlu.edu.cn/";
+                if (Requests >= 5)
+                {
+                    Assert.True(followRedirects);
+                    Assert.Equal(Requests < 10 ? HttpMethod.Get : HttpMethod.Post, request.Method);
+                }
                 if (Requests is 5 or 6)
                 {
                     Assert.Equal("https://ilearn.jlu.edu.cn/cas-server/login", url.GetLeftPart(UriPartial.Path));
-                    Assert.Equal(study, System.Web.HttpUtility.ParseQueryString(url.Query)["service"]);
+                    var query = System.Web.HttpUtility.ParseQueryString(url.Query);
+                    Assert.Equal(home, query["service"]);
+                    Assert.Equal(Requests == 5 ? "jsonpcallback" : "logincallback", query["callback"]);
                 }
                 if (Requests == 7)
                 {
-                    Assert.Equal(study + "?ticket=private%2B%2F%3D%26", url.AbsoluteUri);
-                    if (SetStudyCookie)
-                        jar.Add(new Cookie("sid", "session", "/studycenter", "ilearntec.jlu.edu.cn"));
+                    Assert.Equal("https://ilearn.jlu.edu.cn/iplat/ssoservice?ssoservice=" +
+                        Uri.EscapeDataString(home) + "&ticket=private%2B%2F%3D%26", url.AbsoluteUri);
                 }
+                if (Requests == 8)
+                    Assert.Equal(home + "coursecenter/main/index", url.AbsoluteUri);
                 if (Requests == 9)
                 {
-                    Assert.True(followRedirects);
-                    Assert.Equal("https://ilearntec.jlu.edu.cn/coursecenter/main/index", url.AbsoluteUri);
+                    Assert.Equal("https://ilearn.jlu.edu.cn/cas-server/login?service=" +
+                        Uri.EscapeDataString(home + "studycenter/platform/main/index"), url.AbsoluteUri);
+                    jar.Add(new Cookie("sid", "session", "/studycenter", "ilearntec.jlu.edu.cn"));
+                }
+                if (Requests >= 10)
+                {
+                    Assert.Equal(home + "studycenter/platform/common/termList", url.AbsoluteUri);
+                    Assert.Equal("session", jar.GetCookies(url)["sid"]?.Value);
+                    Assert.Equal(0L, request.Content?.Headers.ContentLength);
                 }
                 if (Requests == deniedStep)
                 {
                     return new HttpResponseMessage(FailureStatus)
                     {
-                        RequestMessage = FinalUrl is null ? request : new HttpRequestMessage(HttpMethod.Get, FinalUrl),
+                        RequestMessage = request,
                         Content = new StringContent("private response")
                     };
-                }
-
-                if (Requests == 8)
-                {
-                    Assert.False(followRedirects);
-                    Assert.Equal(HttpMethod.Post, request.Method);
-                    Assert.Equal("web", Assert.Single(request.Headers.GetValues("Visit-Type")));
-                    Assert.Equal("/studycenter/platform/public/getUserInfo", url.AbsolutePath);
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(UserInfo) };
                 }
 
                 if (Requests == 3)
@@ -168,9 +182,10 @@ public sealed class WechatLoginTests
                     2 => """<input name="WxCode">""",
                     4 => """<input id="username" value="relay"><input id="password" value="private">""",
                     5 => """jsonpcallback({"lt":"token","execution":"form"});""",
-                    6 => """logincallback({"ticket":"private+/=&"});""",
-                    7 => SetStudyCookie ? "OK" : "<html>login</html>",
-                    9 => "OK",
+                    6 => Login,
+                    7 or 8 or 9 => "OK",
+                    10 => Terms,
+                    11 => """{"data":{"dataList":[{"year":"2027"}]}}""",
                     _ => throw new InvalidOperationException("Unexpected request")
                 };
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };

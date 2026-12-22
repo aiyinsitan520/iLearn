@@ -57,11 +57,11 @@ public sealed class SessionRestoreTests
             """<input id="username" value="relay"><input id="password" value="value">""",
             """jsonpcallback( {"lt":"token","execution":"form"} );""",
             """logincallback({"ticket":"test"}""" + suffix,
-            "OK", """{"code":200,"data":{"memberId":"student"}}""", "OK"
+            "OK", "OK", "OK", """{"data":{"dataList":[{"year":"2025"}]}}"""
         ]);
         using (var original = new ILearnApiService((jar, _) => new Handler(request =>
         {
-            if (replies.Count == 3)
+            if (replies.Count == 2)
             {
                 jar.Add(new Uri("https://ilearntec.jlu.edu.cn/studycenter/"),
                     new Cookie("sid", "study", "/studycenter") { Secure = true, HttpOnly = true, Expires = expiry });
@@ -76,6 +76,8 @@ public sealed class SessionRestoreTests
         })))
         {
             Assert.Equal(LoginStepResult.Success, await original.LoginStep1Async("student", "example"));
+            Assert.Equal("2025", Assert.Single(await original.GetTermsAsync()).Year);
+            Assert.Empty(replies);
             session = original.ExportSession();
         }
 
@@ -87,8 +89,8 @@ public sealed class SessionRestoreTests
             calls++;
             Assert.False(redirects);
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal("web", Assert.Single(request.Headers.GetValues("Visit-Type")));
-            Assert.Equal("https://ilearntec.jlu.edu.cn/studycenter/platform/public/getUserInfo", request.RequestUri!.AbsoluteUri);
+            Assert.Equal(0L, request.Content?.Headers.ContentLength);
+            Assert.Equal("https://ilearntec.jlu.edu.cn/studycenter/platform/common/termList", request.RequestUri!.AbsoluteUri);
             var sid = jar.GetCookies(request.RequestUri)["sid"];
             Assert.NotNull(sid);
             Assert.Equal("study", sid.Value);
@@ -97,22 +99,25 @@ public sealed class SessionRestoreTests
             Assert.Empty(jar.GetCookieHeader(new Uri("https://other.ilearntec.jlu.edu.cn/studycenter/")));
             Assert.Equal("sid=course", jar.GetCookieHeader(new Uri("https://ilearntec.jlu.edu.cn/coursecenter/")));
             Assert.Equal("media=video", jar.GetCookieHeader(new Uri("https://ilearnres.jlu.edu.cn/resource-center/")));
-            return Ok("""{"code":200,"data":{"memberId":"student"}}""");
+            return Ok("""{"data":{"dataList":[]}}""");
         }));
         Assert.True(await next.TryRestoreSessionAsync(session, ct));
         Assert.True(next.Logined);
+        Assert.Empty(await next.GetTermsAsync());
         Assert.Equal(1, calls);
     }
 
     [Theory]
     [InlineData(401, "")]
+    [InlineData(403, "")]
     [InlineData(302, "")]
     [InlineData(200, "<html>login</html>")]
-    [InlineData(200, """{"code":401,"data":{"studentId":"stale"}}""")]
-    [InlineData(200, """{"location":"/login","data":{"studentId":"stale"}}""")]
-    [InlineData(200, """{"success":false,"data":{"memberId":"stale"}}""")]
+    [InlineData(200, """{"code":"5101","data":null,"location":"/cas-server/login"}""")]
+    [InlineData(200, """{"code":401,"data":{"dataList":[]}}""")]
+    [InlineData(200, """{"location":"/login","data":{"dataList":[]}}""")]
+    [InlineData(200, """{"success":false,"data":{"dataList":[]}}""")]
     [InlineData(200, """{"data":{}}""")]
-    [InlineData(200, """{"data":{"studyNo":"  "}}""")]
+    [InlineData(200, """{"data":{"dataList":{}}}""")]
     public async Task InvalidSession_DoesNotCarryOverToNewLogin(int status, string body)
     {
         var ct = TestContext.Current.CancellationToken;

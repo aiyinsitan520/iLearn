@@ -17,8 +17,11 @@ internal static class JsonApiResponse
         if (!data.TryGetProperty("dataList", out var dataList) || dataList.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             throw CreateFriendlyException(doc.RootElement, missingDataMessage);
 
-        return JsonSerializer.Deserialize<List<T>>(dataList.GetRawText(), SerializerOptions) ?? [];
+        return DeserializeList<T>(dataList);
     }
+
+    internal static List<T> DeserializeList<T>(JsonElement dataList) =>
+        dataList.Deserialize<List<T>>(SerializerOptions) ?? [];
 
     public static T DeserializeDataObject<T>(string json, string missingDataMessage) where T : new()
     {

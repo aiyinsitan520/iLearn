@@ -402,6 +402,8 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
                 if (!string.IsNullOrWhiteSpace(serializedCookies)
                     && await _learnApiService.TryRestoreSessionAsync(serializedCookies))
                 {
+                    // The first course request may have refreshed the session cookies.
+                    await SaveSessionAsync();
                     StatusText = "已恢复登录会话";
                     OpenMainWindow();
                     return;
@@ -440,18 +442,7 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
             await _secretStore.DeleteSecretAsync("login-password");
         }
 
-        try
-        {
-            var sessionCookies = _learnApiService.ExportSession();
-            if (string.IsNullOrWhiteSpace(sessionCookies))
-                await _secretStore.DeleteSecretAsync("session-cookies");
-            else
-                await _secretStore.SaveSecretAsync("session-cookies", sessionCookies);
-        }
-        catch (Exception ex)
-        {
-            ShowMessage("会话保存失败", $"本次登录成功，但下次启动可能需要重新验证：{ex.Message}", AppNotificationKind.Warning);
-        }
+        await SaveSessionAsync();
 
         _appConfig.IsRememberMeEnabled = IsRememberMeEnabled;
         _appConfig.IsAutoLoginEnabled = IsAutoLoginEnabled;
@@ -461,6 +452,22 @@ public sealed partial class LoginViewModel : ObservableObject, IDisposable
 
         OpenMainWindow();
         _countdownTimer.Stop();
+    }
+
+    private async Task SaveSessionAsync()
+    {
+        try
+        {
+            var sessionCookies = IsAutoLoginEnabled ? _learnApiService.ExportSession() : null;
+            if (string.IsNullOrWhiteSpace(sessionCookies))
+                await _secretStore.DeleteSecretAsync("session-cookies");
+            else
+                await _secretStore.SaveSecretAsync("session-cookies", sessionCookies);
+        }
+        catch (Exception ex)
+        {
+            ShowMessage("会话保存失败", $"本次登录成功，但下次启动可能需要重新验证：{ex.Message}", AppNotificationKind.Warning);
+        }
     }
 
     private void OpenMainWindow()
