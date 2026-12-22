@@ -19,8 +19,8 @@
   </Window.Styles>
   <Grid ColumnDefinitions="0.88*,1.12*">
     <Border Background="{StaticResource SkyBrush}" ClipToBounds="True">
-      <Grid>
-        <ContentControl Classes="campus" MaxHeight="290" />
+      <Grid RowDefinitions="Auto,*">
+        <ContentControl Grid.Row="1" Classes="campus" MaxHeight="290" />
         <StackPanel Margin="0,42,0,0" HorizontalAlignment="Center" Spacing="6">
           <Image Source="avares://iLearn/Assets/iLearn.png" Width="88" Height="88" Margin="0,0,0,6" />
           <TextBlock Text="iLearn" FontSize="34" FontWeight="Bold" HorizontalAlignment="Center" Foreground="#173E78" />

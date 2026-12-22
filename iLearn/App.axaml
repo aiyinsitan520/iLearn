@@ -96,6 +96,15 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="#3F597D" />
     </Style>
+    <Style Selector="Button.primary:disabled">
+      <Setter Property="Background" Value="#DDE8F9" />
+      <Setter Property="Foreground" Value="#526B8C" />
+    </Style>
+    <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#DDE8F9" />
+      <Setter Property="Foreground" Value="#526B8C" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
     <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#DBEAFE" />
       <Setter Property="BorderBrush" Value="#B4D0F6" />

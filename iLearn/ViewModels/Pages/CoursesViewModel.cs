@@ -70,16 +70,15 @@ public sealed partial class CoursesViewModel : AppViewModelBase
             TermsOptions = new ObservableCollection<TermInfo>(terms);
             SelectedTerm = TermsOptions.FirstOrDefault();
             if (SelectedTerm is null)
+            {
                 MyCourses.Clear();
+                EndBusy("暂无学期，请稍后刷新");
+            }
         }
         catch (Exception ex)
         {
             _notifications.Show("课程加载失败", ex.Message, AppNotificationKind.Error);
-            StatusText = "课程加载失败";
-        }
-        finally
-        {
-            EndBusy();
+            EndBusy("课程加载失败");
         }
     }
 

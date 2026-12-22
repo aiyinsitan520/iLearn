@@ -124,7 +124,7 @@ public sealed partial class LocalVideoViewModel : AppViewModelBase
         }
         finally
         {
-            EndBusy();
+            IsBusy = false;
         }
     }
 

@@ -13,6 +13,9 @@ public sealed record DownloadTaskSnapshot(
     double BytesPerSecond,
     string? ErrorMessage)
 {
+    // List controls use ToString for the accessible name. Keep signed URLs out of it.
+    public override string ToString() => $"{FileName}，{StatusText}";
+
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp(BytesReceived * 100.0 / TotalBytes, 0, 100);
 
     public string StatusText => Status switch

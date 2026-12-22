@@ -6,6 +6,13 @@ namespace iLearn.Tests.Downloads;
 public sealed class DownloadTaskSnapshotTests
 {
     [Fact]
+    public void ListItemLabel_ContainsOnlyFileNameAndStatus()
+    {
+        var task = DownloadTaskSnapshot.FromRequest(CreateRequest(), DownloadTaskStatus.Completed);
+        Assert.Equal("video.mp4，已完成", task.ToString());
+    }
+
+    [Fact]
     public void DownloadingSnapshot_FormatsStatusSpeedSizeAndRemainingTime()
     {
         var request = CreateRequest();

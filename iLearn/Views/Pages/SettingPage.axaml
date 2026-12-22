@@ -1,48 +1,50 @@
-<UserControl
-    x:Class="iLearn.Views.Pages.SettingPage"
-    xmlns="https://github.com/avaloniaui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:vm="using:iLearn.ViewModels.Pages"
-    x:DataType="vm:SettingViewModel"
-    x:CompileBindings="False">
+﻿<UserControl x:Class="iLearn.Views.Pages.SettingPage"
+    xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:iLearn.ViewModels.Pages" x:DataType="vm:SettingViewModel" x:CompileBindings="False">
   <ScrollViewer>
     <StackPanel Spacing="18">
-      <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}" BorderThickness="1" CornerRadius="8" Padding="16">
-        <StackPanel Spacing="2">
-          <TextBlock Text="设置" Classes="section-title" />
-          <TextBlock Text="{Binding AppDescription}" Classes="muted" />
-        </StackPanel>
-      </Border>
-
-      <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}" BorderThickness="1" CornerRadius="8" Padding="18">
+      <TextBlock Text="设置" Classes="page-title" />
+      <Border Classes="sheet" Padding="22">
         <StackPanel Spacing="14">
-          <TextBlock Text="下载设置" Classes="section-title" />
-          <TextBlock Text="同时下载数" Classes="muted" />
-          <NumericUpDown Minimum="1" Maximum="10" Value="{Binding MaxConcurrentDownloads}" />
-          <TextBlock Text="分块数" Classes="muted" />
-          <NumericUpDown Minimum="1" Maximum="32" Value="{Binding ChunkCount}" />
-          <TextBlock Text="限速 MB/s，0 表示不限速" Classes="muted" />
-          <NumericUpDown Minimum="0" Value="{Binding SpeedLimitMBps}" />
-          <TextBlock Text="下载目录" Classes="muted" />
+          <TextBlock Text="下载目录" Classes="section-title" />
           <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10" IsEnabled="{Binding !DownloadDirectory.IsBusy}">
             <TextBox Text="{Binding DownloadDirectory.PathInput, Mode=TwoWay}" Watermark="输入完整路径后点击应用" />
             <Button Grid.Column="1" Content="应用" Classes="quiet" Command="{Binding DownloadDirectory.ApplyCommand}" />
             <Button Grid.Column="2" Content="选择文件夹" Classes="primary"
                     Command="{Binding DownloadDirectory.ChooseCommand}" CommandParameter="{Binding $self}" />
-            <Button Grid.Column="3" Content="打开" Classes="quiet" Command="{Binding OpenDownloadPathCommand}" />
+            <Button Grid.Column="3" Content="打开" Command="{Binding OpenDownloadPathCommand}" />
           </Grid>
-          <TextBlock Text="手动输入后点击“应用”。更改目录仅影响新任务，已有文件不会移动。" Classes="muted" TextWrapping="Wrap" />
-          <Button Content="恢复下载默认设置" Classes="quiet" Command="{Binding ResetDownloadSettingsCommand}" />
+          <TextBlock Text="手动输入路径后点击「应用」。新目录只用于之后的下载，已有文件会留在原处。" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
-
-      <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrushSoft}" BorderThickness="1" CornerRadius="8" Padding="18">
-        <StackPanel Spacing="12">
-          <TextBlock Text="更新" Classes="section-title" />
-          <TextBlock Text="{Binding AppVersion, StringFormat='当前版本 {0}'}" Classes="muted" />
-          <TextBlock Text="{Binding LastChecked, StringFormat='上次检查 {0}'}" Classes="muted" />
-          <Button Content="检查更新" Classes="primary" Command="{Binding CheckForUpdatesCommand}" />
+      <Border Classes="sheet" Padding="22">
+        <StackPanel Spacing="18">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="下载设置" Classes="section-title" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="恢复下载默认设置" Classes="link" Command="{Binding ResetDownloadSettingsCommand}" />
+          </Grid>
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="20" RowDefinitions="Auto,Auto" RowSpacing="10">
+            <TextBlock Text="同时下载数" Classes="muted" />
+            <NumericUpDown Grid.Row="1" Minimum="1" Maximum="10" Value="{Binding MaxConcurrentDownloads}" />
+            <TextBlock Grid.Column="1" Text="每个文件的分块数" Classes="muted" />
+            <NumericUpDown Grid.Column="1" Grid.Row="1" Minimum="1" Maximum="32" Value="{Binding ChunkCount}" />
+            <TextBlock Grid.Column="2" Text="限速 MB/s（0 不限速）" Classes="muted" />
+            <NumericUpDown Grid.Column="2" Grid.Row="1" Minimum="0" Value="{Binding SpeedLimitMBps}" />
+          </Grid>
         </StackPanel>
+      </Border>
+      <Border Classes="sheet" Padding="22">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+          <Image Source="avares://iLearn/Assets/iLearn.png" Width="52" Height="52" />
+          <StackPanel Grid.Column="1" Spacing="5">
+            <TextBlock Text="{Binding AppDescription}" Classes="section-title" />
+            <WrapPanel>
+              <TextBlock Text="{Binding AppVersion, StringFormat='当前版本 {0}'}" Classes="muted" Margin="0,0,16,0" />
+              <TextBlock Text="{Binding LastChecked, StringFormat='上次检查 {0}'}" Classes="muted" />
+            </WrapPanel>
+          </StackPanel>
+          <Button Grid.Column="2" Content="检查更新" VerticalAlignment="Center" Classes="quiet" Command="{Binding CheckForUpdatesCommand}" />
+        </Grid>
       </Border>
     </StackPanel>
   </ScrollViewer>
